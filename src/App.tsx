@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { listen } from '@tauri-apps/api/event';
+import { api, isTauri } from './lib/api';
+import { useStore, activeTab, LAYOUT_COUNT, type Layout } from './lib/store';
+import type { SidebarData } from './lib/types';
+import { navKeyAction, mouseButtonAction, type NavAction } from './lib/navInput';
+import { isTypingTarget } from './lib/dnd';
+import { nextPane, transfer } from './lib/actions';
+import { Sidebar } from './components/Sidebar';
+import { Toolbar } from './components/Toolbar';
+import { PaneGrid } from './components/PaneGrid';
+import { PreviewPanel } from './components/PreviewPanel';
+import { SettingsPanel } from './components/SettingsPanel';
+import { useApplyAppearance, wallpaperBackground } from './lib/appearance';
+import { fileSrc } from './lib/api';
+
+const LAYOUT_KEYS: Layout[] = ['1', '2h', '2v', '3', '4'];
+
+export default function App() {
+  const [sidebar, setSidebar] = useState<SidebarData | null>(null);
+  const showPreview = useStore((s) => s.showPreview);
+  const toast = useStore((s) => s.toast);
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const appearance = useStore((s) => s.appearance);
+  useApplyAppearance(appearance);
+
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const targetPane = () => {
+      const s = useStore.getState();
+      const point = pointer.current;
+      const pane = point && document.elementFromPoint(point.x, point.y)?.closest('[data-pane-index]');
+      const index = pane ? Number(pane.getAttribute('data-pane-index')) : s.activePane;
+      return Number.isInteger(index) && index >= 0 && index < LAYOUT_COUNT[s.layout] ? index : s.activePane;
+    };
+    const navigate = (action: NavAction) => {
+      const s = useStore.getState();
+      if (!s.settingsOpen) s[action](targetPane());
+    };
+    const move = (e: MouseEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; };
+    const up = (e: MouseEvent) => {
+      const action = mouseButtonAction(e.button);
+      if (action) { e.preventDefault(); navigate(action); }
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    const listener = isTauri ? listen<NavAction>('nav-mouse', e => navigate(e.payload)) : null;
+    return () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      void listener?.then(unlisten => unlisten());
+    };
+  }, []);
+
+  // メニューバーの「設定…」(⌘,)
+  useEffect(() => {
+    if (!isTauri) return;
+    const p = listen('open-settings', () => useStore.getState().setSettingsOpen(true));
+    return () => void p.then((f) => f());
+  }, []);
+
+  // 起動時：ホームフォルダとサイドバー項目を取得
+  useEffect(() => {
+    api.sidebar().then((d) => {
+      setSidebar(d);
+      const s = useStore.getState();
+      s.setHome(d.home);
+      s.initFavorites(d.favorites);
+    });
+  }, []);
+
+  // アプリ全体のショートカット
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const s = useStore.getState();
+      const p = s.activePane;
+      const pane = s.panes[p];
+      const meta = e.metaKey;
+
+      if (meta && e.code === 'Comma') {
+        e.preventDefault();
+        s.setSettingsOpen(true);
+        return;
+      }
+      if (s.settingsOpen) return;
+      if (meta && e.code === 'KeyF') {
+        e.preventDefault();
+        document.getElementById('filter-input')?.focus();
+        return;
+      }
+      if (isTypingTarget(e.target)) return;
+
+      const navigation = navKeyAction(e);
+      if (navigation) {
+        e.preventDefault();
+        s[navigation](p);
+      } else if (meta && !e.shiftKey && e.code === 'KeyT') {
+        e.preventDefault();
+        s.newTab(p);
+      } else if (meta && !e.shiftKey && e.code === 'KeyW') {
+        e.preventDefault();
+        s.closeTab(p, pane.activeTabId);
+      } else if ((e.ctrlKey && e.key === 'Tab') || (meta && e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight'))) {
+        e.preventDefault();
+        const back = e.ctrlKey ? e.shiftKey : e.code === 'BracketLeft';
+        s.cycleTab(p, back ? -1 : 1);
+      } else if (e.key === 'Tab' && !meta && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        nextPane(e.shiftKey ? -1 : 1);
+      } else if (meta && e.altKey && /^Digit[1-5]$/.test(e.code)) {
+        e.preventDefault();
+        s.setLayout(LAYOUT_KEYS[Number(e.code.slice(5)) - 1]);
+      } else if (meta && !e.altKey && /^Digit[1-4]$/.test(e.code)) {
+        e.preventDefault();
+        const i = Number(e.code.slice(5)) - 1;
+        if (i < LAYOUT_COUNT[s.layout]) s.focusPane(i);
+      } else if (meta && e.shiftKey && e.code === 'Period') {
+        e.preventDefault();
+        s.toggleHidden();
+      } else if (meta && e.shiftKey && e.code === 'KeyP') {
+        e.preventDefault();
+        s.togglePreview();
+      } else if (meta && e.shiftKey && e.code === 'KeyH') {
+        e.preventDefault();
+        s.navigate(p, s.homeDir);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Finderなど外部からのドロップ → ドロップ位置のフォルダへコピー
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((ev) => {
+        if (ev.payload.type !== 'drop' || ev.payload.paths.length === 0) return;
+        const { x, y } = ev.payload.position;
+        const dpr = window.devicePixelRatio || 1;
+        const el = document.elementFromPoint(x / dpr, y / dpr)?.closest('[data-drop-dir]');
+        const dest = el?.getAttribute('data-drop-dir');
+        if (dest) void transfer(ev.payload.paths, dest, true);
+      })
+      .then((f) => (unlisten = f));
+    return () => unlisten?.();
+  }, []);
+
+  // ウインドウタイトルを現在のフォルダに
+  const title = useStore((s) => activeTab(s.panes[s.activePane]).path);
+  useEffect(() => {
+    document.title = title || 'QuadFinder';
+  }, [title]);
+
+  return (
+    <div className="app">
+      <Wallpaper />
+      <Sidebar data={sidebar} />
+      <div className="main">
+        <Toolbar />
+        <div className="content">
+          <div className="panes">
+            <PaneGrid />
+          </div>
+          {showPreview && <PreviewPanel />}
+        </div>
+      </div>
+      {settingsOpen && <SettingsPanel />}
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+/** 背景（単色・グラデーション・画像） */
+function Wallpaper() {
+  const a = useStore((s) => s.appearance);
+  if (a.wallpaper === 'none') return null;
+  const src = a.wallpaperImage
+    ? a.wallpaperImage.startsWith('data:') ? a.wallpaperImage : fileSrc(a.wallpaperImage)
+    : null;
+  const pad = a.wallpaperBlur * 2; // ぼかしで端が透けないよう少し大きく描く
+  return (
+    <div
+      className="wallpaper"
+      style={{
+        background: wallpaperBackground(a, src),
+        opacity: a.wallpaperOpacity,
+        filter: a.wallpaperBlur ? `blur(${a.wallpaperBlur}px)` : undefined,
+        inset: -pad,
+      }}
+    />
+  );
+}

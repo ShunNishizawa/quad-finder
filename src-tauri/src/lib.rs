@@ -1,0 +1,112 @@
+mod search;
+mod mouse_nav;
+mod fsops;
+mod pasteboard;
+mod preview;
+mod tags;
+mod watch;
+
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    AppHandle, Emitter, Manager, Wry,
+};
+
+/// 壁紙に選んだ画像を asset protocol で読めるように許可する
+#[tauri::command]
+fn allow_asset(app: AppHandle, path: String) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|e| e.to_string())
+}
+
+/// メニューバー。⌘W / ⌘T などはReact側で処理するため「ウインドウを閉じる」は入れない。
+/// 「編集」メニューは入力欄でのコピー＆ペーストに必要。
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let app_menu = Submenu::with_items(
+        app,
+        "QuadFinder",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "settings", "設定…", true, Some("CmdOrCtrl+,"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "編集",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "ウインドウ",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            if event.id() == "settings" {
+                let _ = app.emit("open-settings", ());
+            }
+        })
+        .setup(|app| {
+            mouse_nav::install(app.handle());
+            let watchers = watch::Watchers::new(app.handle().clone())?;
+            app.manage(watchers);
+            app.manage(preview::QuickLookState::default());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            allow_asset,
+            search::search_files,
+            fsops::list_dir,
+            fsops::file_info,
+            fsops::count_children,
+            fsops::sidebar_locations,
+            fsops::open_path,
+            fsops::reveal_in_finder,
+            fsops::copy_text,
+            pasteboard::write_file_urls,
+            pasteboard::read_file_urls,
+            fsops::move_to_trash,
+            fsops::copy_items,
+            fsops::move_items,
+            fsops::create_folder,
+            fsops::rename_item,
+            tags::tagged_files,
+            tags::set_tags,
+            watch::watch_dir,
+            watch::unwatch_dir,
+            preview::read_text,
+            preview::thumbnail,
+            preview::quick_look,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

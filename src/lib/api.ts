@@ -1,0 +1,106 @@
+/**
+ * Rust（Tauriコマンド）へのラッパー。
+ * ブラウザで `npm run dev` したときはモックのファイルシステムで動くので、UIだけの確認もできる。
+ */
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { Entry, SidebarData, Tag, TextPreview } from './types';
+import { mock, mockFileSrc } from './mock';
+import { dirname } from './path';
+
+export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return isTauri ? invoke<T>(cmd, args) : (mock(cmd, args) as Promise<T>);
+}
+
+// ---------- フォルダ変更通知（FSEvents + アプリ内操作） ----------
+
+type FsListener = (dirs: string[]) => void;
+const fsListeners = new Set<FsListener>();
+let tauriListenStarted = false;
+
+export function subscribeFsChanged(cb: FsListener): () => void {
+  fsListeners.add(cb);
+  if (isTauri && !tauriListenStarted) {
+    tauriListenStarted = true;
+    void listen<string[]>('fs-changed', (e) => emitFsChanged(e.payload));
+  }
+  return () => {
+    fsListeners.delete(cb);
+  };
+}
+
+/** 自分で行った操作は FSEvents を待たずにすぐ反映する */
+export function emitFsChanged(dirs: string[]) {
+  fsListeners.forEach((l) => l(dirs));
+}
+
+function touched(...paths: string[]) {
+  const set = new Set<string>();
+  for (const p of paths) {
+    set.add(p);
+    set.add(dirname(p));
+  }
+  emitFsChanged([...set]);
+}
+
+// ---------- API ----------
+
+export const api = {
+  listDir: (path: string, showHidden: boolean) => call<Entry[]>('list_dir', { path, showHidden }),
+  fileInfo: (path: string) => call<Entry>('file_info', { path }),
+  countChildren: (path: string) => call<number>('count_children', { path }),
+  sidebar: () => call<SidebarData>('sidebar_locations'),
+
+  openPath: (path: string) => call<void>('open_path', { path }),
+  reveal: (path: string) => call<void>('reveal_in_finder', { path }),
+  copyText: (text: string) => call<void>('copy_text', { text }),
+  writeFileUrls: (paths: string[]) => call<void>('write_file_urls', { paths }),
+  readFileUrls: () => call<string[]>('read_file_urls'),
+
+  async trash(paths: string[]) {
+    await call<void>('move_to_trash', { paths });
+    touched(...paths);
+  },
+  async copy(sources: string[], destDir: string) {
+    const r = await call<string[]>('copy_items', { sources, destDir });
+    touched(destDir + '/x');
+    return r;
+  },
+  async move(sources: string[], destDir: string) {
+    const r = await call<string[]>('move_items', { sources, destDir });
+    touched(destDir + '/x', ...sources);
+    return r;
+  },
+  async createFolder(dir: string) {
+    const p = await call<string>('create_folder', { dir });
+    touched(p);
+    return p;
+  },
+  async rename(path: string, newName: string) {
+    const p = await call<string>('rename_item', { path, newName });
+    touched(path);
+    return p;
+  },
+
+  searchFiles: (query: string, scope: string | null) => call<Entry[]>('search_files', { query, scope }),
+  taggedFiles: (tag: string) => call<Entry[]>('tagged_files', { tag }),
+  async setTags(path: string, tags: Tag[]) {
+    await call<void>('set_tags', { path, tags });
+    touched(path);
+  },
+
+  watch: (path: string) => call<void>('watch_dir', { path }).catch(() => {}),
+  unwatch: (path: string) => call<void>('unwatch_dir', { path }).catch(() => {}),
+
+  readText: (path: string, maxBytes = 256 * 1024) => call<TextPreview>('read_text', { path, maxBytes }),
+  thumbnail: (path: string, size = 512) => call<string | null>('thumbnail', { path, size }),
+  quickLook: (path: string) => call<boolean>('quick_look', { path }),
+  allowAsset: (path: string) => call<void>('allow_asset', { path }),
+};
+
+/** ローカルファイルを <img> / <video> / <iframe> で読むためのURL */
+export function fileSrc(path: string): string {
+  return isTauri ? convertFileSrc(path) : mockFileSrc(path);
+}
