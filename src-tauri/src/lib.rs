@@ -91,6 +91,7 @@ pub fn run() {
             fsops::sidebar_locations,
             fsops::open_path,
             fsops::reveal_in_finder,
+            fsops::repo_relative_paths,
             fsops::copy_text,
             pasteboard::write_file_urls,
             pasteboard::read_file_urls,

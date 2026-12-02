@@ -55,6 +55,7 @@ export const api = {
 
   openPath: (path: string) => call<void>('open_path', { path }),
   reveal: (path: string) => call<void>('reveal_in_finder', { path }),
+  repoRelativePaths: (paths: string[]) => call<string[]>('repo_relative_paths', { paths }),
   copyText: (text: string) => call<void>('copy_text', { text }),
   writeFileUrls: (paths: string[]) => call<void>('write_file_urls', { paths }),
   readFileUrls: () => call<string[]>('read_file_urls'),

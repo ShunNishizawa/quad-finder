@@ -9,7 +9,7 @@ import { formatDate, formatSize, kindOf } from '../lib/format';
 import { dirname, displayName, isRealPath, parseSearchPath, searchPath } from '../lib/path';
 import { DND_DIRS, DND_FILES, has, read, isCopy, isTypingTarget } from '../lib/dnd';
 import {
-  transfer, trash, openEntry, rename, quickLook, reveal, toggleTag, copyToClipboard, copyPaths, paste, readPasteSource, newFolder, FINDER_TAGS,
+  transfer, trash, openEntry, rename, quickLook, reveal, toggleTag, copyToClipboard, copyPaths, copyRelativePaths, paste, readPasteSource, newFolder, FINDER_TAGS,
 } from '../lib/actions';
 import { popupMenu, type MenuSpec } from '../lib/contextMenu';
 import { FileIcon } from './Icons';
@@ -253,7 +253,8 @@ export function FileList({ paneIndex, tab, active }: Props) {
       { label: '名前を変更', enabled: n === 1, action: () => setRenaming(row.path) },
       { label: '複製', action: () => void transfer(paths, dirname(row.path), true) },
       { label: n > 1 ? `${n} 項目をコピー` : `“${row.name}”をコピー`, action: () => void copyToClipboard(paths) },
-      { label: n > 1 ? `${n} 項目のパス名をコピー` : 'パス名をコピー', action: () => void copyPaths(paths) },
+      { label: n > 1 ? `${n} 項目の絶対パスをコピー` : '絶対パスをコピー', action: () => void copyPaths(paths) },
+      { label: n > 1 ? `${n} 項目の相対パスをコピー` : '相対パスをコピー', action: () => void copyRelativePaths(paths) },
       { label: 'Quick Look', action: () => void quickLook(row.path) },
       { label: 'Finderで表示', action: () => void reveal(row.path) },
       '-',
@@ -278,7 +279,8 @@ export function FileList({ paneIndex, tab, active }: Props) {
     const s = store();
     void popupMenu([
       { label: '新規フォルダ', enabled: !isTagView, action: () => void newFolder(tab.path) },
-      { label: 'パス名をコピー', enabled: !isTagView, action: () => void copyPaths([tab.path]) },
+      { label: '絶対パスをコピー', enabled: !isTagView, action: () => void copyPaths([tab.path]) },
+      { label: '相対パスをコピー', enabled: !isTagView, action: () => void copyRelativePaths([tab.path]) },
       {
         label: pasteCount ? `${pasteCount} 項目をペースト` : 'ペースト',
         enabled: pasteCount > 0 && !isTagView,
@@ -325,13 +327,13 @@ export function FileList({ paneIndex, tab, active }: Props) {
       } else if (meta && e.key === 'ArrowUp') {
         e.preventDefault();
         s.up(paneIndex);
-      } else if ((meta && e.key === 'ArrowDown') || (meta && e.code === 'KeyO')) {
+      } else if ((meta && e.key === 'ArrowDown') || (meta && e.code === 'KeyO') || (e.key === 'Enter' && !meta && !e.isComposing)) {
         e.preventDefault();
         const targets = selection.paths.map(entryOf).filter((x): x is Entry => !!x);
         const dir = targets.find((t) => t.isDir);
         if (dir) openEntry(paneIndex, dir);
         targets.filter((t) => !t.isDir).forEach((t) => openEntry(paneIndex, t));
-      } else if (e.key === 'Enter' && !meta) {
+      } else if (e.key === 'F2' && !meta) {
         e.preventDefault();
         if (selection.paths.length === 1) setRenaming(selection.paths[0]);
       } else if (e.key === ' ' && !meta) {
