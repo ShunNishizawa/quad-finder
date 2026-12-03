@@ -78,6 +78,10 @@ function uniq(dir: string, name: string) {
 export async function mock(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   const s = (k: string) => a[k] as string;
   switch (cmd) {
+    case 'repo_relative_paths':
+      return (a.paths as string[]).map((path) =>
+        path === HOME || path.startsWith(`${HOME}/`) ? `~${path.slice(HOME.length)}` : path,
+      );
     case 'copy_text': {
       try {
         await navigator.clipboard?.writeText(s('text'));

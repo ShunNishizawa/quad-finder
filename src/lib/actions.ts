@@ -68,7 +68,16 @@ export function copyPaths(paths: string[]) {
   if (!paths.length) return;
   return guard(async () => {
     await api.copyText(pathsToText(paths));
-    toast(paths.length === 1 ? 'パス名をコピーしました' : `${paths.length} 項目のパス名をコピーしました`);
+    toast(paths.length === 1 ? '絶対パスをコピーしました' : `${paths.length} 項目の絶対パスをコピーしました`);
+  });
+}
+
+export function copyRelativePaths(paths: string[]) {
+  if (!paths.length) return;
+  return guard(async () => {
+    const relativePaths = await api.repoRelativePaths(paths);
+    await api.copyText(pathsToText(relativePaths));
+    toast(paths.length === 1 ? '相対パスをコピーしました' : `${paths.length} 項目の相対パスをコピーしました`);
   });
 }
 

@@ -221,6 +221,41 @@ pub fn reveal_in_finder(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn relative_path(path: &Path, home: Option<&Path>) -> String {
+    if let Some(root) = path.ancestors().find(|dir| dir.join(".git").exists()) {
+        let relative = path.strip_prefix(root).expect("ancestor is a path prefix");
+        return if relative.as_os_str().is_empty() {
+            root.file_name()
+                .unwrap_or(root.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            relative.to_string_lossy().into_owned()
+        };
+    }
+
+    if let Some(relative) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        return if relative.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", relative.to_string_lossy())
+        };
+    }
+
+    path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub fn repo_relative_paths(paths: Vec<String>) -> Vec<String> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from);
+    paths
+        .iter()
+        .map(|path| relative_path(Path::new(path), home.as_deref()))
+        .collect()
+}
+
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), String> {
     // GUI起動時は LANG が無く、pbcopy が日本語を UTF-8 として扱わないため明示する
@@ -379,4 +414,43 @@ pub fn rename_item(path: String, new_name: String) -> Result<String, String> {
     }
     fs::rename(&src, &dst).map_err(|e| e.to_string())?;
     Ok(dst.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_path_uses_nearest_repo_then_home() {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "quadfinder-relative-path-{}-{timestamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let repo = dir.join("repo");
+        let sub = repo.join("sub");
+        let home = dir.join("home");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+        fs::create_dir(&home).unwrap();
+
+        let outside = dir.join("outside/x");
+        let cases = [
+            (repo.join("src/a.ts"), "src/a.ts".to_owned()),
+            (sub.join("lib/b.ts"), "lib/b.ts".to_owned()),
+            (repo, "repo".to_owned()),
+            (sub, "sub".to_owned()),
+            (home.join("x/y"), "~/x/y".to_owned()),
+            (home.clone(), "~".to_owned()),
+            (outside.clone(), outside.to_string_lossy().into_owned()),
+        ];
+        let actual = cases.each_ref().map(|(path, _)| relative_path(path, Some(&home)));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(actual, cases.map(|(_, expected)| expected));
+    }
 }

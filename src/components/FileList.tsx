@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useStore, activeTab, LAYOUT_COUNT, paneLabel, type Tab, type SortKey, type SortSpec, type Selection } from '../lib/store';
@@ -9,7 +9,7 @@ import { formatDate, formatSize, kindOf } from '../lib/format';
 import { dirname, displayName, isRealPath, parseSearchPath, searchPath } from '../lib/path';
 import { DND_DIRS, DND_FILES, has, read, isCopy, isTypingTarget } from '../lib/dnd';
 import {
-  transfer, trash, openEntry, rename, quickLook, reveal, toggleTag, copyToClipboard, copyPaths, paste, readPasteSource, newFolder, FINDER_TAGS,
+  transfer, trash, openEntry, rename, quickLook, reveal, toggleTag, copyToClipboard, copyPaths, copyRelativePaths, paste, readPasteSource, newFolder, FINDER_TAGS,
 } from '../lib/actions';
 import { popupMenu, type MenuSpec } from '../lib/contextMenu';
 import { FileIcon } from './Icons';
@@ -17,8 +17,11 @@ import { PathBar } from './PathBar';
 
 import { createSwipeTracker } from '../lib/navInput';
 import { rowsInBand, marqueeSelect, type MarqueeMode } from '../lib/marquee';
+import { fitNameWidth, gridTemplate } from '../lib/columns';
+import { shouldCommitOnBlur } from '../lib/renameInput';
 
 const ROW_H = 24;
+const NAME_ICON_SIZE = 16;
 const EMPTY_SEL: Selection = { paths: [], anchor: null };
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
 
@@ -28,6 +31,10 @@ const COLUMNS: { key: SortKey; label: string }[] = [
   { key: 'size', label: 'サイズ' },
   { key: 'kind', label: '種類' },
 ];
+
+function entryDisplayName(row: Entry): string {
+  return row.isDir ? displayName(row.path) : row.name;
+}
 
 function sortEntries(list: Entry[], sort: SortSpec): Entry[] {
   const dir = sort.asc ? 1 : -1;
@@ -54,6 +61,7 @@ export function FileList({ paneIndex, tab, active }: Props) {
   const filter = useStore((s) => s.filters[tab.id] ?? '');
   const selection = useStore((s) => s.selections[tab.id]) ?? EMPTY_SEL;
   const renameRequest = useStore((s) => s.renameRequest);
+  const columnWidths = useStore((s) => s.columnWidths);
   const { entries, loading, error } = useDirectory(tab.path, showHidden);
   const isTagView = !isRealPath(tab.path);
   const search = parseSearchPath(tab.path);
@@ -69,6 +77,9 @@ export function FileList({ paneIndex, tab, active }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const headerViewportRef = useRef<HTMLDivElement>(null);
+  const columnDrag = useRef<{ key: SortKey; pointerId: number; startX: number; startWidth: number; lastX: number } | null>(null);
   const swipe = useRef(createSwipeTracker());
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const suppressClick = useRef(false);
@@ -86,6 +97,30 @@ export function FileList({ paneIndex, tab, active }: Props) {
   const select = (paths: string[], anchor?: string | null) => store().setSelection(tab.id, paths, anchor);
   const indexOf = (path: string | null | undefined) => (path ? rows.findIndex((r) => r.path === path) : -1);
   const entryOf = (path: string) => rows.find((r) => r.path === path);
+
+  // 見出しを縦スクロール領域の外に置き、行の座標の原点をそのままにする。
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const header = headerRef.current;
+    const viewport = headerViewportRef.current;
+    if (!scroll || !header || !viewport) return;
+
+    const syncScroll = () => {
+      header.style.transform = `translateX(${-scroll.scrollLeft}px)`;
+    };
+    const syncSize = () => {
+      viewport.style.width = `${scroll.clientWidth}px`;
+      syncScroll();
+    };
+    syncSize();
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(scroll);
+    scroll.addEventListener('scroll', syncScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener('scroll', syncScroll);
+    };
+  }, []);
 
   // アクティブペインの選択をプレビューに反映
   useEffect(() => {
@@ -108,6 +143,46 @@ export function FileList({ paneIndex, tab, active }: Props) {
   }, [renameRequest, rows]);
 
   // ---------- マウス ----------
+
+  const startColumnResize = (e: React.PointerEvent<HTMLSpanElement>, key: SortKey) => {
+    if (e.button !== 0 || columnDrag.current) return;
+    const cell = e.currentTarget.parentElement;
+    if (!cell) return;
+    columnDrag.current = {
+      key,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth: cell.getBoundingClientRect().width,
+      lastX: e.clientX,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const resizeColumn = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = columnDrag.current;
+    if (!drag || e.pointerId !== drag.pointerId || e.clientX === drag.lastX) return;
+    drag.lastX = e.clientX;
+    store().setColumnWidth(drag.key, drag.startWidth + e.clientX - drag.startX);
+  };
+
+  const autofitNameColumn = () => {
+    const cell = scrollRef.current?.querySelector('.row .col-name');
+    if (!cell) return;
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context) return;
+    const style = getComputedStyle(cell);
+    context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const iconAndGap = NAME_ICON_SIZE + 6;
+    const tagGap = parseFloat(style.columnGap) + 2;
+    const widths = rows.map((row) => {
+      const tagCount = row.tags.filter((tag) => tag.color).length;
+      // タグのドットは 8px 幅で、左に 3px ずつ重なる。
+      const tagsWidth = row.tags.length ? tagGap + tagCount * (8 - 3) : 0;
+      return { textWidth: context.measureText(entryDisplayName(row)).width, extraWidth: padding + iconAndGap + tagsWidth };
+    });
+    store().setColumnWidth('name', fitNameWidth(widths));
+  };
 
   const startMarquee = (e: React.MouseEvent<HTMLDivElement>) => {
     suppressClick.current = false;
@@ -253,7 +328,8 @@ export function FileList({ paneIndex, tab, active }: Props) {
       { label: '名前を変更', enabled: n === 1, action: () => setRenaming(row.path) },
       { label: '複製', action: () => void transfer(paths, dirname(row.path), true) },
       { label: n > 1 ? `${n} 項目をコピー` : `“${row.name}”をコピー`, action: () => void copyToClipboard(paths) },
-      { label: n > 1 ? `${n} 項目のパス名をコピー` : 'パス名をコピー', action: () => void copyPaths(paths) },
+      { label: n > 1 ? `${n} 項目の絶対パスをコピー` : '絶対パスをコピー', action: () => void copyPaths(paths) },
+      { label: n > 1 ? `${n} 項目の相対パスをコピー` : '相対パスをコピー', action: () => void copyRelativePaths(paths) },
       { label: 'Quick Look', action: () => void quickLook(row.path) },
       { label: 'Finderで表示', action: () => void reveal(row.path) },
       '-',
@@ -278,7 +354,8 @@ export function FileList({ paneIndex, tab, active }: Props) {
     const s = store();
     void popupMenu([
       { label: '新規フォルダ', enabled: !isTagView, action: () => void newFolder(tab.path) },
-      { label: 'パス名をコピー', enabled: !isTagView, action: () => void copyPaths([tab.path]) },
+      { label: '絶対パスをコピー', enabled: !isTagView, action: () => void copyPaths([tab.path]) },
+      { label: '相対パスをコピー', enabled: !isTagView, action: () => void copyRelativePaths([tab.path]) },
       {
         label: pasteCount ? `${pasteCount} 項目をペースト` : 'ペースト',
         enabled: pasteCount > 0 && !isTagView,
@@ -325,13 +402,13 @@ export function FileList({ paneIndex, tab, active }: Props) {
       } else if (meta && e.key === 'ArrowUp') {
         e.preventDefault();
         s.up(paneIndex);
-      } else if ((meta && e.key === 'ArrowDown') || (meta && e.code === 'KeyO')) {
+      } else if ((meta && e.key === 'ArrowDown') || (meta && e.code === 'KeyO') || (e.key === 'Enter' && !meta && !e.isComposing)) {
         e.preventDefault();
         const targets = selection.paths.map(entryOf).filter((x): x is Entry => !!x);
         const dir = targets.find((t) => t.isDir);
         if (dir) openEntry(paneIndex, dir);
         targets.filter((t) => !t.isDir).forEach((t) => openEntry(paneIndex, t));
-      } else if (e.key === 'Enter' && !meta) {
+      } else if (e.key === 'F2' && !meta) {
         e.preventDefault();
         if (selection.paths.length === 1) setRenaming(selection.paths[0]);
       } else if (e.key === ' ' && !meta) {
@@ -385,25 +462,45 @@ export function FileList({ paneIndex, tab, active }: Props) {
 
   // ---------- 描画 ----------
 
+  const listStyle = {
+    '--cols': gridTemplate(columnWidths),
+    '--columns-width': `${COLUMNS.reduce((sum, { key }) => sum + columnWidths[key], 0)}px`,
+  } as React.CSSProperties;
+
   return (
-    <div className="filelist">
+    <div className="filelist" style={listStyle}>
       {search && <div className="search-scope">
         <span>検索:</span><div className="segmented" role="group" aria-label="検索範囲">
           <button className={search.scope === null ? 'on' : ''} onClick={() => store().replacePath(paneIndex, searchPath(search.query, null))}>このMac</button>
           {searchFolder && <button className={search.scope === searchFolder ? 'on' : ''} onClick={() => store().replacePath(paneIndex, searchPath(search.query, searchFolder))}>“{displayName(searchFolder)}”</button>}
         </div>
       </div>}
-      <div className="list-header">
-        {COLUMNS.map((c) => (
-          <div
-            key={c.key}
-            className={`cell col-${c.key} ${tab.sort.key === c.key ? 'sorted' : ''}`}
-            onClick={() => store().setSort(paneIndex, c.key)}
-          >
-            {c.label}
-            {tab.sort.key === c.key && <span className="sort-arrow">{tab.sort.asc ? '▲' : '▼'}</span>}
-          </div>
-        ))}
+      <div ref={headerViewportRef} className="list-header-viewport">
+        <div ref={headerRef} className="list-header">
+          {COLUMNS.map((c) => (
+            <div
+              key={c.key}
+              className={`cell col-${c.key} ${tab.sort.key === c.key ? 'sorted' : ''}`}
+              onClick={() => store().setSort(paneIndex, c.key)}
+            >
+              {c.label}
+              {tab.sort.key === c.key && <span className="sort-arrow">{tab.sort.asc ? '▲' : '▼'}</span>}
+              <span
+                className="column-resizer"
+                onPointerDown={(e) => startColumnResize(e, c.key)}
+                onPointerMove={resizeColumn}
+                onLostPointerCapture={(e) => {
+                  if (columnDrag.current?.pointerId === e.pointerId) columnDrag.current = null;
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (c.key === 'name') autofitNameColumn();
+                }}
+              />
+            </div>
+          ))}
+        </div>
       </div>
 
       <div
@@ -413,7 +510,10 @@ export function FileList({ paneIndex, tab, active }: Props) {
         onMouseDown={startMarquee}
         onClickCapture={(e) => { if (suppressClick.current) { suppressClick.current = false; e.stopPropagation(); } }}
         onWheel={(e) => {
-          if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth + 1 || store().settingsOpen) return;
+          // 横スクロールできる一覧では、スワイプ方向の端に着いているときだけ戻る/進むにする（ブラウザと同じ）
+          const el = e.currentTarget;
+          const canScroll = e.deltaX < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+          if (canScroll || store().settingsOpen) return;
           const action = swipe.current.feed(e.deltaX, e.deltaY, e.timeStamp);
           if (action) store()[action](paneIndex);
         }}
@@ -434,7 +534,7 @@ export function FileList({ paneIndex, tab, active }: Props) {
         {!error && !loading && rows.length === 0 && (
           <div className="list-message">{search || filter ? '一致する項目はありません' : 'このフォルダは空です'}</div>
         )}
-        <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
+        <div className="list-rows" style={{ height: virt.getTotalSize() }}>
           {marquee && <div className="marquee" style={marquee} />}
           {virt.getVirtualItems().map((v) => {
             const row = rows[v.index];
@@ -461,9 +561,9 @@ export function FileList({ paneIndex, tab, active }: Props) {
                 onDoubleClick={(e) => openEntry(paneIndex, row, e.metaKey)}
                 onContextMenu={(e) => onRowContext(e, row)}
               >
-                <div className="cell col-name">
+                <div className="cell col-name" title={row.name}>
                   <span className="name-hit" draggable={renaming !== row.path}>
-                    <FileIcon entry={row} />
+                    <FileIcon entry={row} size={NAME_ICON_SIZE} />
                     {renaming === row.path ? (
                       <RenameInput
                         entry={row}
@@ -476,7 +576,7 @@ export function FileList({ paneIndex, tab, active }: Props) {
                         }}
                       />
                     ) : (
-                      <span className="name">{row.isDir ? displayName(row.path) : row.name}</span>
+                      <span className="name">{entryDisplayName(row)}</span>
                     )}
                   </span>
                   {row.tags.length > 0 && (
@@ -504,14 +604,40 @@ export function FileList({ paneIndex, tab, active }: Props) {
 function RenameInput({ entry, onDone }: { entry: Entry; onDone: (name: string | null) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
-  useEffect(() => {
+  const mountedAt = useRef(0);
+  const requestFocus = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.focus();
-    // 拡張子を除いた部分を選択（Finderと同じ）
-    const dot = entry.isDir ? -1 : entry.name.lastIndexOf('.');
-    el.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
-  }, [entry]);
+    mountedAt.current = performance.now();
+    let frame = 0;
+    let focusedOnce = false;
+    const queueFocus = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (done.current || !document.hasFocus()) return;
+        el.focus({ preventScroll: focusedOnce });
+        if (focusedOnce || document.activeElement !== el) return;
+        // 初回は拡張子を除いた部分を選択し、再フォーカス時は入力位置を保つ。
+        const dot = entry.isDir ? -1 : entry.name.lastIndexOf('.');
+        el.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
+        focusedOnce = true;
+      });
+    };
+    requestFocus.current = queueFocus;
+    window.addEventListener('focus', queueFocus);
+    queueFocus();
+    // メニュー終了が初回の描画より遅れ、まだ入力にフォーカスできていない場合に備える。
+    const retry = window.setTimeout(() => {
+      if (!focusedOnce) queueFocus();
+    }, 100);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(retry);
+      window.removeEventListener('focus', queueFocus);
+      requestFocus.current = null;
+    };
+  }, [entry.isDir, entry.name]);
   const finish = (v: string | null) => {
     if (done.current) return;
     done.current = true;
@@ -529,7 +655,14 @@ function RenameInput({ entry, onDone }: { entry: Entry; onDone: (name: string | 
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) finish(e.currentTarget.value.trim());
         if (e.key === 'Escape') finish(null);
       }}
-      onBlur={(e) => finish(e.currentTarget.value.trim())}
+      onBlur={(e) => {
+        const windowFocused = document.hasFocus();
+        if (shouldCommitOnBlur({ windowFocused, msSinceMount: performance.now() - mountedAt.current })) {
+          finish(e.currentTarget.value.trim());
+        } else {
+          requestFocus.current?.();
+        }
+      }}
     />
   );
 }
