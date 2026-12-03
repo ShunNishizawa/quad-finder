@@ -11,7 +11,7 @@ use std::{
 };
 
 /// macOSでは「フォルダだが1つのファイルとして扱う」パッケージ
-const PACKAGE_EXTS: &[&str] = &[
+pub(crate) const PACKAGE_EXTS: &[&str] = &[
     "app", "bundle", "framework", "plugin", "kext", "photoslibrary", "musiclibrary", "pkg",
     "mpkg", "xcodeproj", "xcworkspace", "playground", "rtfd", "key", "pages", "numbers",
     "logicx", "band", "fcpbundle", "imovielibrary", "prefpane", "appex", "qlgenerator", "saver",

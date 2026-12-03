@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { Entry } from '../lib/types';
+import { fileIconUrl } from '../lib/api';
 import { IMAGE_EXTS, VIDEO_EXTS, AUDIO_EXTS } from '../lib/format';
 
 /** サイドバー・ツールバー用の線アイコン（SF Symbols風） */
@@ -62,8 +64,19 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   }
 }
 
-/** ファイル一覧用のカラーアイコン */
+/** ファイル一覧・プレビュー用の macOS アイコン */
 export function FileIcon({ entry, size = 16 }: { entry: Entry; size?: number }) {
+  const url = fileIconUrl(entry.path, size);
+  return url ? <NativeFileIcon key={url} url={url} entry={entry} size={size} /> : <FallbackFileIcon entry={entry} size={size} />;
+}
+
+function NativeFileIcon({ url, entry, size }: { url: string; entry: Entry; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <FallbackFileIcon entry={entry} size={size} />;
+  return <img className="file-icon" src={url} width={size} height={size} alt="" draggable={false} decoding="async" loading="lazy" onError={() => setFailed(true)} />;
+}
+
+function FallbackFileIcon({ entry, size }: { entry: Entry; size: number }) {
   const s = { width: size, height: size, viewBox: '0 0 32 32' };
   if (entry.isDir) {
     return (
