@@ -6,6 +6,7 @@ import { DND_FILES, DND_TAB, has, read, isCopy } from '../lib/dnd';
 import { transfer } from '../lib/actions';
 import { TAG_COLORS } from '../lib/types';
 import { FileList } from './FileList';
+import { ColumnView } from './ColumnView';
 import { Icon } from './Icons';
 
 export function PaneView({ index }: { index: number }) {
@@ -13,11 +14,13 @@ export function PaneView({ index }: { index: number }) {
   const active = useStore((s) => s.activePane === index);
   const focusPane = useStore((s) => s.focusPane);
   const tab = activeTab(pane);
+  const view = tab.view === 'column' && !isRealPath(tab.path) ? 'list' : tab.view;
+  const Contents = view === 'column' ? ColumnView : FileList;
 
   return (
     <section data-pane-index={index} className={`pane ${active ? 'active' : ''}`} onMouseDownCapture={() => focusPane(index)}>
       <TabBar index={index} />
-      {tab.path ? <FileList key={tab.id} paneIndex={index} tab={tab} active={active} /> : <div className="filelist" />}
+      {tab.path ? <Contents key={`${tab.id}:${view}`} paneIndex={index} tab={tab} active={active} /> : <div className="filelist" />}
     </section>
   );
 }

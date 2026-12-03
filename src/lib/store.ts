@@ -8,11 +8,11 @@ import { dirname, isRealPath } from './path';
 import { clampColumnWidth, DEFAULT_COLUMN_WIDTHS, type ColumnKey, type ColumnWidths } from './columns';
 import {
   clampActivePane, cloneWithNewIds, LAYOUT_COUNT, makePanes, makeTab, newId, normalizeWorkspace, snapshot,
-  type Layout, type Pane, type SortKey, type Tab, type Workspace,
+  type Layout, type Pane, type SortKey, type Tab, type TabView, type Workspace,
 } from './workspaces';
 
 export { LAYOUT_COUNT } from './workspaces';
-export type { Layout, Pane, SortKey, SortSpec, Tab } from './workspaces';
+export type { Layout, Pane, SortKey, SortSpec, Tab, TabView } from './workspaces';
 
 export interface Selection {
   paths: string[];
@@ -102,6 +102,7 @@ interface State {
   forward(pane: number): void;
   up(pane: number): void;
   setSort(pane: number, key: SortKey): void;
+  setView(pane: number, view: TabView): void;
   setSelection(tabId: string, paths: string[], anchor?: string | null): void;
   setFilter(tabId: string, q: string): void;
   setPreview(e: Entry | null): void;
@@ -281,8 +282,9 @@ export const useStore = create<State>()(
         },
 
         newTab(pane, path) {
-          const p = get().panes[pane];
-          const t = makeTab(path ?? activeTab(p).path ?? get().homeDir);
+          const current = activeTab(get().panes[pane]);
+          const t = makeTab(path ?? current.path);
+          if (path === undefined) t.view = current.view;
           updatePane(pane, (p) => {
             const idx = p.tabs.findIndex((x) => x.id === p.activeTabId);
             const tabs = [...p.tabs];
@@ -371,6 +373,10 @@ export const useStore = create<State>()(
             ...t,
             sort: t.sort.key === key ? { key, asc: !t.sort.asc } : { key, asc: key === 'name' || key === 'kind' },
           }));
+        },
+
+        setView(pane, view) {
+          updateTab(pane, (t) => t.view === view ? t : { ...t, view });
         },
 
         setSelection(tabId, paths, anchor) {

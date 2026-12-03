@@ -18,6 +18,38 @@ beforeEach(()=>useStore.setState(useStore.getInitialState(),true));
 it('navigate back forward',()=>{const s=useStore.getState(); s.navigate(0,'/a'); s.navigate(0,'/b'); s.back(0); expect(activeTab(useStore.getState().panes[0]).path).toBe('/a'); s.forward(0); expect(activeTab(useStore.getState().panes[0]).path).toBe('/b');});
 it('replaces only the current history entry',()=>{const s=useStore.getState();s.navigate(0,'/a');s.navigate(0,'/b');s.back(0);const before=activeTab(useStore.getState().panes[0]);s.replacePath(0,'search::q');const after=activeTab(useStore.getState().panes[0]);expect(after.path).toBe('search::q');expect(after.index).toBe(before.index);expect(after.history).toEqual(before.history.map((p,i)=>i===before.index?'search::q':p));});
 
+it('sets and persists the view only on the specified pane’s active tab', async () => {
+  const s = useStore.getState();
+  const original = activeTab(s.panes[1]);
+  s.newTab(1, '/other');
+  s.setView(1, 'column');
+  const assertViews = () => {
+    const { panes } = useStore.getState();
+    expect(activeTab(panes[1]).view).toBe('column');
+    expect(panes[1].tabs.find((tab) => tab.id === original.id)?.view).toBe('list');
+    expect(activeTab(panes[0]).view).toBe('list');
+  };
+  assertViews();
+  const key = useStore.persist.getOptions().name!;
+  const saved = localStorage.getItem(key)!;
+  useStore.setState(useStore.getInitialState(), true);
+  localStorage.setItem(key, saved);
+  await useStore.persist.rehydrate();
+  assertViews();
+});
+
+it('inherits the current view when opening a tab with the new-tab shortcut', () => {
+  const s = useStore.getState();
+  // 保存済みのタブを起点にして、setView と独立に newTab を検証する。
+  const panes = s.panes.map((pane) => ({ ...pane, tabs: pane.tabs.map((tab) => ({ ...tab, view: 'icon' as const })) }));
+  useStore.setState({ panes });
+  s.navigate(0, '/original');
+  s.newTab(0);
+  expect(activeTab(useStore.getState().panes[0])).toMatchObject({ path: '/original', view: 'icon' });
+  s.newTab(0, '/other');
+  expect(activeTab(useStore.getState().panes[0])).toMatchObject({ path: '/other', view: 'list' });
+});
+
 it('clamps and persists the shared column widths', async () => {
   const { setColumnWidth } = useStore.getState();
   setColumnWidth('name', 40);

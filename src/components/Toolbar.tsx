@@ -1,4 +1,4 @@
-import { useStore, activeTab, type Layout } from '../lib/store';
+import { useStore, activeTab, type Layout, type TabView } from '../lib/store';
 import { displayName, searchPath } from '../lib/path';
 import { newFolder } from '../lib/actions';
 import { popupMenu } from '../lib/contextMenu';
@@ -11,6 +11,12 @@ const LAYOUTS: { id: Layout; label: string }[] = [
   { id: '2v', label: '上下2分割 (⌥⌘3)' },
   { id: '3', label: '3分割 (⌥⌘4)' },
   { id: '4', label: '4分割 (⌥⌘5)' },
+];
+
+const VIEWS: { id: TabView; label: string }[] = [
+  { id: 'icon', label: 'アイコン (⌃1)' },
+  { id: 'list', label: 'リスト (⌃2)' },
+  { id: 'column', label: 'カラム (⌃3)' },
 ];
 
 function showWorkspaceMenu() {
@@ -79,6 +85,14 @@ export function Toolbar() {
         <Icon name="apps" size={14} />
         <span>{workspaceName}</span>
       </button>
+
+      <div className="segmented" role="group" aria-label="ファイルの表示形式">
+        {VIEWS.map(({ id, label }) => (
+          <button key={id} className={tab.view === id ? 'on' : ''} title={label} aria-pressed={tab.view === id} onClick={() => s.setView(pane, id)}>
+            <Icon name={`view-${id}`} />
+          </button>
+        ))}
+      </div>
 
       <div className="segmented" role="group" aria-label="レイアウト">
         {LAYOUTS.map((l) => (

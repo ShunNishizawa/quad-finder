@@ -12,6 +12,7 @@ function makePanes(): Pane[] {
       history: [`/previous/${i}/${j}`, `/current/${i}/${j}`, `/next/${i}/${j}`],
       index: 1,
       sort: { key: 'modified', asc: false },
+      view: j === 0 ? 'icon' : 'column',
     })),
   }));
 }
@@ -71,9 +72,19 @@ it('rebuilds broken tabs and navigation data', () => {
   });
   expect(normalized?.panes[0]).toEqual({
     id: 'pane', activeTabId: 'tab',
-    tabs: [{ id: 'tab', path: '/keep', history: ['/keep'], index: 0, sort: { key: 'name', asc: true } }],
+    tabs: [{ id: 'tab', path: '/keep', history: ['/keep'], index: 0, sort: { key: 'name', asc: true }, view: 'list' }],
   });
   expect(normalized?.panes[1].tabs).toHaveLength(1);
+});
+
+it.each([
+  [undefined, 'list'], ['invalid', 'list'], [7, 'list'],
+  ['list', 'list'], ['icon', 'icon'], ['column', 'column'],
+])('normalizes a saved tab view of %s to %s', (view, expected) => {
+  const [pane] = makePanes();
+  const tab = { ...pane.tabs[0], view };
+  const ws = normalizeWorkspace({ id: 'saved', name: '仕事', layout: '1', panes: [{ ...pane, tabs: [tab] }] });
+  expect(ws?.panes[0].tabs[0].view).toBe(expected);
 });
 
 it('drops entries without a usable ID, name, or pane array', () => {
