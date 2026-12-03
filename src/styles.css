@@ -502,6 +502,52 @@ button.crumb:hover { background: var(--hover); color: var(--text); }
 }
 .preview-actions button:hover { background: var(--hover); }
 
+/* ===== ファイル操作の進み具合 ===== */
+.panes { position: relative; }
+.transfer-progress {
+  position: absolute;
+  right: 16px;
+  bottom: calc(36px + var(--toast-height, 0px));
+  z-index: 10;
+  display: grid;
+  gap: 6px;
+  width: min(350px, calc(100% - 32px));
+  max-height: calc(100% - 52px - var(--toast-height, 0px));
+  overflow: auto;
+}
+.transfer-progress:empty { display: none; }
+.transfer-job {
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--solid);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.transfer-job-heading, .transfer-job-details {
+  display: flex;
+  align-items: center;
+}
+.transfer-job-heading > span:first-child, .transfer-job-details > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transfer-job-heading > span + span, .transfer-job-details > span + span { flex-shrink: 0; }
+.transfer-job-heading button {
+  margin-left: auto;
+  padding: 0 4px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1;
+}
+.transfer-job-heading button:hover:not(:disabled) { background: var(--hover); }
+.transfer-job-heading button:disabled { opacity: 0.4; }
+.transfer-job-details { justify-content: space-between; gap: 8px; margin-top: 4px; color: var(--text-3); }
+.transfer-job progress { display: block; width: 100%; height: 5px; margin-top: 6px; accent-color: var(--accent); }
+
 /* ===== トースト ===== */
 .toast {
   position: fixed;

@@ -1,10 +1,11 @@
 /** UIの複数箇所から使うファイル操作（エラーはトーストで表示） */
-import { api, isTauri } from './api';
+import { api, isTauri, type ItemResult } from './api';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { errorMessage, useStore, activeTab, LAYOUT_COUNT, type Tab } from './store';
+import { errorMessage, useStore, useJobStore, activeTab, LAYOUT_COUNT, type Tab } from './store';
 import type { Entry, Tag } from './types';
 import { FINDER_TAGS } from './types';
 import { basename, isRealPath } from './path';
+import { inverseOf, undoMessage, type UndoEntry } from './undo';
 
 const toast = (m: string) => useStore.getState().showToast(m);
 
@@ -17,13 +18,82 @@ async function guard<T>(fn: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-export function transfer(paths: string[], destDir: string, copy: boolean) {
+const recordUndo = (entry: UndoEntry) => useStore.getState().recordUndo(entry);
+
+export async function transfer(paths: string[], destDir: string, copy: boolean) {
   if (!isRealPath(destDir) || paths.length === 0) return;
-  return guard(() => (copy ? api.copy(paths, destDir) : api.move(paths, destDir)));
+  const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+  const jobs = useJobStore.getState();
+  const kind = copy ? 'copy' : 'move';
+  jobs.addJob({ id, kind, destination: basename(destDir), startedAt: performance.now(), progress: null, cancelling: false });
+  try {
+    return await guard(async () => {
+      const result = await api.transfer(paths, destDir, copy, id, (progress) => jobs.updateJob(id, { progress }));
+      recordUndo(copy
+        ? { kind: 'copy', paths: result.completed.map(({ to }) => to) }
+        : { kind: 'move', pairs: result.completed });
+      if (result.error) toast(result.error);
+      else if (result.cancelled) toast(`${copy ? 'コピー' : '移動'}を中止しました`);
+      return result;
+    });
+  } finally {
+    jobs.removeJob(id);
+  }
+}
+
+export async function cancelTransfer(id: string) {
+  const jobs = useJobStore.getState();
+  if (!jobs.jobs.some((job) => job.id === id && !job.cancelling)) return;
+  jobs.updateJob(id, { cancelling: true });
+  const cancelled = await guard(async () => {
+    await api.cancelJob(id);
+    return true;
+  });
+  if (!cancelled) jobs.updateJob(id, { cancelling: false });
+}
+
+function itemErrors(results: ItemResult[]): string[] {
+  return results.flatMap(({ error }) => error ? [error] : []);
 }
 
 export function trash(paths: string[]) {
-  if (paths.length) return guard(() => api.trash(paths));
+  if (!paths.length) return;
+  return guard(async () => {
+    const results = await api.trash(paths);
+    recordUndo({ kind: 'trash', pairs: results.flatMap(({ from, to, error }) => to && !error ? [{ from, to }] : []) });
+    const errors = itemErrors(results);
+    if (errors.length) toast(errors.join(' / '));
+  });
+}
+
+let undoing = false;
+
+export async function undoLastOperation() {
+  if (undoing) return;
+  const entry = useStore.getState().takeUndo();
+  if (!entry) return;
+  undoing = true;
+  try {
+    await guard(async () => {
+      const inverse = inverseOf(entry);
+      let results: ItemResult[];
+      if (inverse.kind === 'trash') {
+        results = await api.trash(inverse.paths);
+      } else if (inverse.kind === 'restore') {
+        results = await api.restore(inverse.pairs);
+      } else {
+        const [{ from, to }] = inverse.pairs;
+        await api.rename(to, basename(from), true);
+        results = [{ from, to, error: null }];
+      }
+      const names = results.filter(({ error }) => !error).map(({ from }) => basename(from));
+      const messages = itemErrors(results);
+      if (names.length) messages.unshift(undoMessage(entry, names));
+      if (messages.length) toast(messages.join(' / '));
+    });
+  } finally {
+    undoing = false;
+  }
 }
 
 export function openEntry(pane: number, e: Entry, newTab = false) {
@@ -40,11 +110,18 @@ export function openEntry(pane: number, e: Entry, newTab = false) {
 export async function newFolder(dir: string) {
   if (!isRealPath(dir)) return;
   const p = await guard(() => api.createFolder(dir));
-  if (p) useStore.getState().requestRename(p);
+  if (p) {
+    recordUndo({ kind: 'newFolder', paths: [p] });
+    useStore.getState().requestRename(p);
+  }
 }
 
 export function rename(path: string, name: string) {
-  return guard(() => api.rename(path, name));
+  return guard(async () => {
+    const to = await api.rename(path, name);
+    if (to !== path) recordUndo({ kind: 'rename', pairs: [{ from: path, to }] });
+    return to;
+  });
 }
 
 let quickLookOrigin: { tabId: string; tabPath: string; paths: Set<string> } | null = null;

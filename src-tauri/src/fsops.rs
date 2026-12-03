@@ -1,6 +1,9 @@
 //! ファイル一覧・ファイル操作まわりのコマンド
 
-use crate::tags::{read_tags, Tag};
+use crate::{
+    tags::{read_tags, Tag},
+    transfer::{rename_exclusive, ItemResult},
+};
 use serde::Serialize;
 use std::{
     fs,
@@ -277,18 +280,157 @@ pub fn copy_text(text: String) -> Result<(), String> {
     Ok(())
 }
 
-/// ゴミ箱へ移動（macOSではFinder経由なので「戻す」が使える）
+/// ゴミ箱へ移動し、復元に必要なパスを項目ごとに返す。
 #[tauri::command]
-pub async fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || trash::delete_all(&paths).map_err(|e| e.to_string()))
-        .await
+pub async fn move_to_trash(paths: Vec<String>) -> Result<Vec<ItemResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut items: Vec<_> = paths
+            .into_iter()
+            .map(|from| {
+                // リンク先のないシンボリックリンクもゴミ箱に入れられる。
+                let error = fs::symlink_metadata(&from)
+                    .err()
+                    .map(|e| format!("{from}: {e}"));
+                ItemResult { from, to: None, error }
+            })
+            .collect();
+        let existing: Vec<_> = items
+            .iter()
+            .filter(|item| item.error.is_none())
+            .map(|item| item.from.as_str())
+            .collect();
+        if !existing.is_empty() {
+            let outcomes = trash_items(&existing);
+            for (item, outcome) in items
+                .iter_mut()
+                .filter(|item| item.error.is_none())
+                .zip(outcomes)
+            {
+                match outcome {
+                    Ok(to) => item.to = to,
+                    Err(e) => item.error = Some(format!("{}: {e}", item.from)),
+                }
+            }
+        }
+        items
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn trash_items(paths: &[&str]) -> Vec<Result<Option<String>, String>> {
+    // NSFileManager の trashItemAtURL では一部の macOS で Finder の「戻す」が出ない。
+    // Finder にまとめて削除を任せ、delete が返す項目から衝突回避後の URL を読み取る。
+    let script = r#"
+on run argv
+    set originalItems to {}
+    repeat with originalPath in argv
+        set end of originalItems to POSIX file (contents of originalPath)
+    end repeat
+
+    set itemURLs to {}
+    tell application "/System/Library/CoreServices/Finder.app"
+        set trashedItems to delete originalItems
+        if class of trashedItems is not list then set trashedItems to {trashedItems}
+        repeat with trashedItem in trashedItems
+            try
+                set end of itemURLs to (get URL of (contents of trashedItem))
+            on error
+                set end of itemURLs to "missing"
+            end try
+        end repeat
+    end tell
+    -- URL 内の改行はパーセントエンコードされているので、LF で区切る。
+    set AppleScript's text item delimiters to linefeed
+    return itemURLs as text
+end run
+"#;
+    let output = Command::new("/usr/bin/osascript")
+        .args(["-e", script, "--"])
+        .args(paths)
+        .output();
+    let outcomes = match output {
+        Ok(output) if output.status.success() => parse_trashed_urls(&output.stdout, paths.len())
+            .map(|items| items.into_iter().map(|item| item.map(Some)).collect()),
+        Ok(output) => {
+            let error = String::from_utf8_lossy(&output.stderr);
+            // Apple Events を拒否された場合、Finder はまだ項目を移動していない。
+            if error.trim_end().ends_with("(-1743)") {
+                return paths
+                    .iter()
+                    .map(|path| trash_item_with_file_manager(path))
+                    .collect();
+            }
+            Err(error.trim().to_owned())
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    outcomes.unwrap_or_else(|error| vec![Err(error); paths.len()])
+}
+
+#[cfg(target_os = "macos")]
+fn parse_trashed_urls(output: &[u8], expected: usize) -> Result<Vec<Result<String, String>>, String> {
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::{NSString, NSURL};
+
+    let urls: Vec<_> = std::str::from_utf8(output)
         .map_err(|e| e.to_string())?
+        .lines()
+        .collect();
+    if urls.len() != expected {
+        // どの項目の URL が欠けたか分からないので、別項目に誤って対応付けない。
+        return Err(format!(
+            "ゴミ箱内のパスを対応付けられませんでした（{} 件中 {} 件の URL が返されました）",
+            expected,
+            urls.len()
+        ));
+    }
+
+    Ok(autoreleasepool(|_| {
+        urls.into_iter()
+            .map(|url| {
+                NSURL::URLWithString(&NSString::from_str(url))
+                    .filter(|url| url.isFileURL())
+                    .and_then(|url| url.path())
+                    .map(|path| path.to_string())
+                    .filter(|path| path.starts_with('/'))
+                    .ok_or_else(|| "ゴミ箱内のパスを記録できませんでした".into())
+            })
+            .collect()
+    }))
+}
+
+#[cfg(target_os = "macos")]
+fn trash_item_with_file_manager(path: &str) -> Result<Option<String>, String> {
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+
+    autoreleasepool(|_| {
+        let source = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let mut target = None;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&source, Some(&mut target))
+            .map_err(|e| e.localizedDescription().to_string())?;
+        target
+            .and_then(|url| url.path())
+            .map(|path| Some(path.to_string()))
+            .ok_or_else(|| "ゴミ箱に移動しましたが、ゴミ箱内のパスを記録できませんでした".into())
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_items(paths: &[&str]) -> Vec<Result<Option<String>, String>> {
+    paths
+        .iter()
+        .map(|path| trash::delete(path).map(|()| None).map_err(|e| e.to_string()))
+        .collect()
 }
 
 /// 同名がある場合は「名前 2.ext」「名前 3.ext」…にする（Finderと同じ規則）
-fn unique_dest(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
-    if !first.exists() {
+    if first.symlink_metadata().is_err() {
         return first;
     }
     let p = Path::new(name);
@@ -301,92 +443,8 @@ fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     };
     (2..)
         .map(|n| dir.join(format!("{stem} {n}{ext}")))
-        .find(|c| !c.exists())
+        .find(|c| c.symlink_metadata().is_err())
         .unwrap()
-}
-
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = fs::symlink_metadata(src)?;
-    if meta.file_type().is_symlink() {
-        let target = fs::read_link(src)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, dst)?;
-        #[cfg(not(unix))]
-        let _ = target;
-    } else if meta.is_dir() {
-        fs::create_dir(dst)?;
-        for de in fs::read_dir(src)? {
-            let de = de?;
-            copy_recursive(&de.path(), &dst.join(de.file_name()))?;
-        }
-    } else {
-        // macOSのfs::copyは拡張属性（タグ等）も保持する
-        fs::copy(src, dst)?;
-    }
-    Ok(())
-}
-
-fn check_not_into_self(src: &Path, dest_dir: &Path) -> Result<(), String> {
-    if dest_dir.starts_with(src) {
-        return Err(format!(
-            "「{}」をそれ自身の中にコピー・移動することはできません",
-            src.display()
-        ));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn copy_items(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dest_dir = PathBuf::from(dest_dir);
-        let mut created = Vec::new();
-        for s in sources {
-            let src = PathBuf::from(&s);
-            check_not_into_self(&src, &dest_dir)?;
-            let name = src.file_name().ok_or("不正なパスです")?.to_string_lossy().to_string();
-            let dst = unique_dest(&dest_dir, &name);
-            copy_recursive(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
-            created.push(dst.to_string_lossy().to_string());
-        }
-        Ok(created)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn move_items(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let dest_dir = PathBuf::from(dest_dir);
-        let mut moved = Vec::new();
-        for s in sources {
-            let src = PathBuf::from(&s);
-            if src.parent() == Some(dest_dir.as_path()) {
-                continue; // 同じ場所への移動は何もしない
-            }
-            check_not_into_self(&src, &dest_dir)?;
-            let name = src.file_name().ok_or("不正なパスです")?.to_string_lossy().to_string();
-            let dst = unique_dest(&dest_dir, &name);
-            if let Err(e) = fs::rename(&src, &dst) {
-                // 別ボリューム間 (EXDEV) はコピーして削除
-                if e.raw_os_error() == Some(18) {
-                    copy_recursive(&src, &dst).map_err(|e| e.to_string())?;
-                    if src.is_dir() {
-                        fs::remove_dir_all(&src).map_err(|e| e.to_string())?;
-                    } else {
-                        fs::remove_file(&src).map_err(|e| e.to_string())?;
-                    }
-                } else {
-                    return Err(format!("{}: {e}", src.display()));
-                }
-            }
-            moved.push(dst.to_string_lossy().to_string());
-        }
-        Ok(moved)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -397,9 +455,17 @@ pub fn create_folder(dir: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn rename_item(path: String, new_name: String) -> Result<String, String> {
-    let new_name = new_name.trim();
-    if new_name.is_empty() || new_name.contains('/') {
+pub fn rename_item(
+    path: String,
+    new_name: String,
+    preserve_whitespace: Option<bool>,
+) -> Result<String, String> {
+    let new_name = if preserve_whitespace == Some(true) {
+        new_name.as_str()
+    } else {
+        new_name.trim()
+    };
+    if new_name.is_empty() || matches!(new_name, "." | "..") || new_name.contains('/') {
         return Err("その名前は使用できません".into());
     }
     let src = PathBuf::from(&path);
@@ -407,18 +473,80 @@ pub fn rename_item(path: String, new_name: String) -> Result<String, String> {
     if dst == src {
         return Ok(path);
     }
-    // 大文字・小文字だけの変更は許可（APFSは通常 大小を区別しない）
-    let case_only = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
-    if dst.exists() && !case_only {
-        return Err(format!("「{new_name}」という名前はすでに使用されています"));
+    match rename_exclusive(&src, &dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !is_case_change_of_same_item(&src, &dst) {
+                return Err(format!("「{new_name}」という名前はすでに使用されています"));
+            }
+            fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+        }
+        Err(e) => return Err(e.to_string()),
     }
-    fs::rename(&src, &dst).map_err(|e| e.to_string())?;
     Ok(dst.to_string_lossy().to_string())
+}
+
+#[cfg(unix)]
+fn is_case_change_of_same_item(src: &Path, dst: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if src.to_string_lossy().to_lowercase() != dst.to_string_lossy().to_lowercase() {
+        return false;
+    }
+    match (src.symlink_metadata(), dst.symlink_metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn is_case_change_of_same_item(_src: &Path, _dst: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn parses_finder_trash_urls_in_order() {
+        let output = b"file:///Users/alice/.Trash/%E6%9B%B8%E9%A1%9E%20%232.txt\nfile:///Volumes/USB/.Trashes/501/line%0Abreak.txt\n";
+        assert_eq!(
+            parse_trashed_urls(output, 2),
+            Ok(vec![
+                Ok("/Users/alice/.Trash/書類 #2.txt".into()),
+                Ok("/Volumes/USB/.Trashes/501/line\nbreak.txt".into()),
+            ])
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn parses_a_single_finder_trash_url() {
+        assert_eq!(
+            parse_trashed_urls(b"file:///Users/alice/.Trash/file.txt\n", 1),
+            Ok(vec![Ok("/Users/alice/.Trash/file.txt".into())])
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_missing_or_extra_finder_trash_urls() {
+        let output = b"file:///Users/alice/.Trash/file.txt\n";
+        assert!(parse_trashed_urls(output, 2).is_err());
+        assert!(parse_trashed_urls(output, 0).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reports_an_invalid_trash_url_for_its_item_only() {
+        let output = b"file:///Users/alice/.Trash/first\nmissing\nfile:///Users/alice/.Trash/third\n";
+        let results = parse_trashed_urls(output, 3).unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0], Ok("/Users/alice/.Trash/first".into()));
+        assert!(results[1].is_err());
+        assert_eq!(results[2], Ok("/Users/alice/.Trash/third".into()));
+    }
 
     #[test]
     fn relative_path_uses_nearest_repo_then_home() {
