@@ -107,6 +107,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     }
     case 'write_file_urls': return;
     case 'read_file_urls': return [];
+    case 'take_pending_open': return [];
     case 'list_dir': {
       const dir = s('path');
       const out = [...nodes.keys()].filter((p) => p !== '/' && dirname(p) === dir).map(entry);

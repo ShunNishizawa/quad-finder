@@ -39,6 +39,12 @@ pub fn write_file_urls(paths: Vec<String>) -> Result<(), String> {
 pub fn read_file_urls() -> Result<Vec<String>, String> {
     let _main_thread =
         MainThreadMarker::new().ok_or("メインスレッドでクリップボードにアクセスできません")?;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    Ok(existing_paths(file_url_paths(&pasteboard)))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn file_url_paths(pasteboard: &NSPasteboard) -> Vec<String> {
     let classes = NSArray::from_slice(&[NSURL::class()]);
     let only_file_urls = NSNumber::numberWithBool(true);
     // SAFETY: このオプションのキーと値の型は NSString と NSNumber (BOOL)。
@@ -48,16 +54,14 @@ pub fn read_file_urls() -> Result<Vec<String>, String> {
             &[only_file_urls.as_ref()],
         )
     };
-    let pasteboard = NSPasteboard::generalPasteboard();
     // SAFETY: NSURL は NSPasteboardReading に準拠し、上記は有効な読み取りオプション。
     let objects = unsafe { pasteboard.readObjectsForClasses_options(&classes, Some(&options)) };
-    let paths = objects
+    objects
         .iter()
         .flat_map(|objects| objects.iter())
         .filter_map(|object| object.downcast_ref::<NSURL>()?.path())
         .map(|path| path.to_string())
-        .collect();
-    Ok(existing_paths(paths))
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]

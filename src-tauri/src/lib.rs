@@ -2,6 +2,7 @@ mod search;
 mod mouse_nav;
 mod fsops;
 mod icons;
+mod open_external;
 mod pasteboard;
 mod preview;
 mod tags;
@@ -83,7 +84,11 @@ pub fn run() {
             }
             _ => {}
         })
+        // 起動直後の Opened は setup より先に届くことがある。
+        .manage(open_external::PendingOpen::default())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            open_external::install_service(app.handle())?;
             mouse_nav::install(app.handle());
             let watchers = watch::Watchers::new(app.handle().clone())?;
             app.manage(watchers);
@@ -98,6 +103,7 @@ pub fn run() {
             fsops::count_children,
             fsops::sidebar_locations,
             fsops::open_path,
+            open_external::take_pending_open,
             fsops::reveal_in_finder,
             fsops::repo_relative_paths,
             fsops::copy_text,
@@ -118,6 +124,18 @@ pub fn run() {
             preview::thumbnail,
             preview::quick_look,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths = urls
+                    .into_iter()
+                    .filter(|url| url.scheme() == "file")
+                    .filter_map(|url| url.to_file_path().ok());
+                open_external::open_paths(app, paths);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

@@ -32,6 +32,11 @@ export interface SidebarData {
   volumes: Loc[];
 }
 
+export interface OpenTarget {
+  dir: string;
+  select: string[];
+}
+
 export interface TextPreview {
   text: string;
   truncated: boolean;

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Entry, Loc } from './types';
+import type { Entry, Loc, OpenTarget } from './types';
 import type { Progress } from './progress';
 import { popUndo, pushUndo, type UndoEntry } from './undo';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
@@ -17,6 +17,7 @@ export type { Layout, Pane, SortKey, SortSpec, Tab, TabView } from './workspaces
 export interface Selection {
   paths: string[];
   anchor: string | null;
+  externalDir?: string;
 }
 
 export interface Job {
@@ -92,6 +93,7 @@ interface State {
   setLayout(l: Layout): void;
   focusPane(i: number): void;
   newTab(pane: number, path?: string): void;
+  openTargets(targets: OpenTarget[]): void;
   closeTab(pane: number, tabId: string): void;
   selectTab(pane: number, tabId: string): void;
   cycleTab(pane: number, dir: 1 | -1): void;
@@ -291,6 +293,23 @@ export const useStore = create<State>()(
             tabs.splice(idx + 1, 0, t);
             return { ...p, tabs, activeTabId: t.id };
           });
+        },
+
+        openTargets(targets) {
+          const { activePane: pane, newTab } = get();
+          for (const { dir, select } of targets) {
+            if (activeTab(get().panes[pane]).path !== dir) newTab(pane, dir);
+            if (select.length === 0) continue;
+
+            const { id } = activeTab(get().panes[pane]);
+            set((s) => ({
+              selections: {
+                ...s.selections,
+                [id]: { paths: select, anchor: select[select.length - 1], externalDir: dir },
+              },
+              filters: s.filters[id] ? { ...s.filters, [id]: '' } : s.filters,
+            }));
+          }
         },
 
         closeTab(pane, tabId) {

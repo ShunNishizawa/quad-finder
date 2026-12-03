@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useStore, type Tab, type SortKey, type SortSpec } from '../lib/store';
@@ -64,19 +64,25 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
   const childPath = column?.childPath;
   const path = column?.path ?? tab.path;
   const showHidden = useStore((s) => s.showHidden);
+  const externalSelection = useStore((s) => {
+    const selection = s.selections[tab.id];
+    return !childPath && selection?.externalDir === path ? selection : undefined;
+  });
   const filter = useStore((s) => childPath ? '' : s.filters[tab.id] ?? '');
   const columnWidths = useStore((s) => s.columnWidths);
-  const { entries, loading, error } = useDirectory(path, inColumn || showHidden);
+  const { path: loadedPath, entries, loading, error } = useDirectory(path, inColumn || showHidden || !!externalSelection);
   const search = parseSearchPath(path);
   const searchFolder = tab.history.slice(0, tab.index).reverse().find(isRealPath);
 
   const rows = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    // カラムでは隠しフォルダへの経路も表示する。
-    const visible = inColumn && !showHidden ? entries.filter((e) => !e.isHidden || e.path === childPath) : entries;
+    // 隠し項目は、カラムの経路や外部から明示的に開いた選択に含まれる場合だけ表示する。
+    const visible = !showHidden && (inColumn || externalSelection)
+      ? entries.filter((e) => !e.isHidden || e.path === childPath || externalSelection?.paths.includes(e.path))
+      : entries;
     const filtered = q ? visible.filter((e) => e.name.toLowerCase().includes(q)) : visible;
     return sortEntries(filtered, tab.sort);
-  }, [entries, filter, tab.sort, inColumn, showHidden, childPath]);
+  }, [entries, filter, tab.sort, inColumn, showHidden, childPath, externalSelection]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const columns = useIconColumns(scrollRef, iconView);
@@ -90,12 +96,15 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
     estimateSize: () => iconView ? ICON_CELL_SIZE : ROW_H,
     overscan: iconView ? 4 : 16,
   });
+  const scrollTo = useCallback((i: number) => {
+    virt.scrollToIndex(iconView ? Math.floor(i / columns) : i, { align: 'auto' });
+  }, [virt, iconView, columns]);
 
   const store = useStore.getState;
   const onWheel = useSwipeNavigation(paneIndex);
   const { selection, selected, renaming, finishRename, dropTarget, marquee, backgroundProps, entryProps } = useFileListActions({
     paneIndex, tab, active, rows, scrollRef, column, iconColumns: iconView ? columns : undefined,
-    scrollTo: (i) => virt.scrollToIndex(iconView ? Math.floor(i / columns) : i, { align: 'auto' }),
+    scrollTo,
     marqueeHits: (start, end) => {
       if (iconView) return cellsInRect(start, end, ICON_CELL_SIZE, ICON_CELL_SIZE, columns, rows.length).map((i) => rows[i].path);
       const band = rowsInBand(start.y, end.y, ROW_H, rows.length);
@@ -110,10 +119,20 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
       if (focusSelection === 'first' && !store().selections[tab.id]?.paths.length) {
         store().setSelection(tab.id, [rows[i].path], rows[i].path);
       }
-      virt.scrollToIndex(i, { align: 'auto' });
+      scrollTo(i);
     }
     onFocusHandled?.();
-  }, [childPath, focusSelection, loading, rows, store, tab.id, virt, onFocusHandled]);
+  }, [childPath, focusSelection, loading, rows, store, tab.id, scrollTo, onFocusHandled]);
+
+  const scrolledSelection = useRef<typeof externalSelection>(undefined);
+  useLayoutEffect(() => {
+    if (loading || loadedPath !== path || !externalSelection || scrolledSelection.current === externalSelection) return;
+    const index = rows.findIndex((row) => row.path === externalSelection.anchor);
+    if (index >= 0) {
+      scrolledSelection.current = externalSelection;
+      scrollTo(index);
+    }
+  }, [loading, loadedPath, path, externalSelection, rows, scrollTo]);
 
   const childIndex = childPath ? rows.findIndex((row) => row.path === childPath) : -1;
   useLayoutEffect(() => {
