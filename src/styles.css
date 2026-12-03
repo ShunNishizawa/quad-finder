@@ -304,38 +304,51 @@ body.resizing * { pointer-events: none; }
   display: flex;
   flex-direction: column;
   min-height: 0;
-  container-type: inline-size;
-  --cols: minmax(140px, 1fr) 150px 72px 120px;
+  --row-inset: 4px;
 }
-@container (max-width: 560px) { .filelist { --cols: minmax(120px, 1fr) 140px 68px 0; } .col-kind { display: none !important; } }
-@container (max-width: 400px) { .filelist { --cols: minmax(100px, 1fr) 0 64px 0; } .col-modified { display: none !important; } }
 
 .list-header, .row { display: grid; grid-template-columns: var(--cols); align-items: center; }
-.list-header {
+.list-header-viewport {
   height: 24px;
   flex-shrink: 0;
+  overflow: hidden;
+  overflow: clip;
   border-bottom: 1px solid var(--border);
+}
+.list-header {
+  height: 100%;
+  min-width: var(--columns-width);
+  margin-inline: var(--row-inset);
   font-size: 11px;
   color: var(--text-2);
 }
-.list-header .cell { height: 100%; display: flex; align-items: center; gap: 4px; border-right: 1px solid var(--border); }
-.list-header .cell:last-child { border-right: none; }
+.list-header .cell { position: relative; height: 100%; display: flex; align-items: center; gap: 4px; }
 .list-header .cell:hover { background: var(--hover); }
 .list-header .sorted { color: var(--text); font-weight: 600; }
 .sort-arrow { font-size: 7px; color: var(--text-2); }
+.column-resizer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 6px;
+  border-right: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+.column-resizer:hover, .column-resizer:active { border-color: var(--accent); }
 
 .cell { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .col-size { text-align: right; justify-content: flex-end; }
 
 .list-scroll { flex: 1; overflow: auto; position: relative; outline: none; }
 .list-scroll.drop-bg { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.list-rows { position: relative; min-width: calc(var(--columns-width) + 2 * var(--row-inset)); }
 
 .row {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  margin: 0 4px;
+  margin: 0 var(--row-inset);
   border-radius: 5px;
   font-size: 12.5px;
 }

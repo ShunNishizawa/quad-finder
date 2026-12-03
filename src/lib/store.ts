@@ -3,9 +3,10 @@ import { persist } from 'zustand/middleware';
 import type { Entry, Loc } from './types';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { dirname, isRealPath } from './path';
+import { clampColumnWidth, DEFAULT_COLUMN_WIDTHS, type ColumnKey, type ColumnWidths } from './columns';
 
 export type Layout = '1' | '2h' | '2v' | '3' | '4';
-export type SortKey = 'name' | 'modified' | 'size' | 'kind';
+export type SortKey = ColumnKey;
 
 export interface SortSpec {
   key: SortKey;
@@ -52,6 +53,7 @@ interface State {
   showHidden: boolean;
   showPreview: boolean;
   previewWidth: number;
+  columnWidths: ColumnWidths;
   favorites: Loc[] | null;
   collapsed: Record<string, boolean>;
   appearance: Appearance;
@@ -89,6 +91,7 @@ interface State {
   toggleHidden(): void;
   togglePreview(): void;
   setPreviewWidth(w: number): void;
+  setColumnWidth(key: ColumnKey, px: number): void;
   initFavorites(list: Loc[]): void;
   addFavorite(loc: Loc): void;
   removeFavorite(path: string): void;
@@ -125,6 +128,7 @@ export const useStore = create<State>()(
         showHidden: false,
         showPreview: true,
         previewWidth: 300,
+        columnWidths: DEFAULT_COLUMN_WIDTHS,
         favorites: null,
         collapsed: {},
         appearance: DEFAULT_APPEARANCE,
@@ -272,6 +276,11 @@ export const useStore = create<State>()(
         toggleHidden: () => set((s) => ({ showHidden: !s.showHidden })),
         togglePreview: () => set((s) => ({ showPreview: !s.showPreview })),
         setPreviewWidth: (w) => set({ previewWidth: Math.round(Math.min(640, Math.max(220, w))) }),
+        setColumnWidth(key, px) {
+          const width = clampColumnWidth(key, px);
+          const widths = get().columnWidths;
+          if (width !== widths[key]) set({ columnWidths: { ...widths, [key]: width } });
+        },
 
         initFavorites(list) {
           if (!get().favorites) set({ favorites: list });
@@ -306,6 +315,7 @@ export const useStore = create<State>()(
         showHidden: s.showHidden,
         showPreview: s.showPreview,
         previewWidth: s.previewWidth,
+        columnWidths: s.columnWidths,
         favorites: s.favorites,
         collapsed: s.collapsed,
         appearance: s.appearance,
@@ -313,7 +323,12 @@ export const useStore = create<State>()(
       // 古い保存データに新しい項目が無くても既定値で補う
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<State>;
-        return { ...current, ...p, appearance: { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) } };
+        return {
+          ...current,
+          ...p,
+          appearance: { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) },
+          columnWidths: { ...DEFAULT_COLUMN_WIDTHS, ...p.columnWidths },
+        };
       },
     },
   ),
