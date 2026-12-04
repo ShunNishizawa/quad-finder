@@ -124,6 +124,9 @@ export default function App() {
       } else if (e.key === 'Tab' && !meta && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         nextPane(e.shiftKey ? -1 : 1);
+      } else if (e.ctrlKey && !meta && !e.altKey && !e.shiftKey && /^Digit[1-3]$/.test(e.code)) {
+        e.preventDefault();
+        s.setView(p, e.code === 'Digit1' ? 'icon' : e.code === 'Digit2' ? 'list' : 'column');
       } else if (meta && e.ctrlKey && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
         e.preventDefault();
         const ws = s.workspaces[Number(e.code.slice(5)) - 1];

@@ -2,6 +2,7 @@ import { DEFAULT_COLUMN_WIDTHS, type ColumnKey } from './columns';
 
 export type Layout = '1' | '2h' | '2v' | '3' | '4';
 export type SortKey = ColumnKey;
+export type TabView = 'list' | 'icon' | 'column';
 
 export interface SortSpec {
   key: SortKey;
@@ -14,6 +15,7 @@ export interface Tab {
   history: string[];
   index: number;
   sort: SortSpec;
+  view: TabView;
 }
 
 export interface Pane {
@@ -39,7 +41,7 @@ export function newId(): string {
 }
 
 export function makeTab(path: string): Tab {
-  return { id: newId(), path, history: [path], index: 0, sort: { key: 'name', asc: true } };
+  return { id: newId(), path, history: [path], index: 0, sort: { key: 'name', asc: true }, view: 'list' };
 }
 
 function makePane(path: string): Pane {
@@ -88,7 +90,7 @@ function isKeyOf<T extends object>(key: unknown, record: T): key is keyof T {
 }
 
 function normalizeTab(raw: Record<string, unknown>, id: string, path: string): Tab {
-  const { sort } = raw;
+  const { sort, view } = raw;
   let history: string[] = Array.isArray(raw.history) ? raw.history.filter((p): p is string => typeof p === 'string') : [];
   let index = typeof raw.index === 'number' && history[raw.index] === path ? raw.index : history.indexOf(path);
   if (index === -1) {
@@ -97,6 +99,7 @@ function normalizeTab(raw: Record<string, unknown>, id: string, path: string): T
   }
   return {
     id, path, history, index,
+    view: view === 'icon' || view === 'column' ? view : 'list',
     sort: isRecord(sort) && isKeyOf(sort.key, DEFAULT_COLUMN_WIDTHS) && typeof sort.asc === 'boolean'
       ? { key: sort.key, asc: sort.asc }
       : { key: 'name', asc: true },

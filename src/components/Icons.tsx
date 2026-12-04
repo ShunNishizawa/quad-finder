@@ -48,6 +48,12 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
       return <svg {...p}><path d="M10 2.5a7.5 7.5 0 0 0 0 15c1.2 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.2-2.2h1.6a3.5 3.5 0 0 0 3.5-3.5c0-4.1-3.4-7.5-7.5-7.5z" /><circle cx="6.5" cy="9" r="1" fill="currentColor" /><circle cx="9" cy="6" r="1" fill="currentColor" /><circle cx="12.8" cy="6.8" r="1" fill="currentColor" /></svg>;
     case 'chevron':
       return <svg {...p}><path d="M7.5 5l5 5-5 5" /></svg>;
+    case 'view-icon':
+      return <svg {...p}><rect x="3" y="3" width="5" height="5" rx="1" /><rect x="12" y="3" width="5" height="5" rx="1" /><rect x="3" y="12" width="5" height="5" rx="1" /><rect x="12" y="12" width="5" height="5" rx="1" /></svg>;
+    case 'view-list':
+      return <svg {...p}><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" /></svg>;
+    case 'view-column':
+      return <svg {...p}><rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path d="M7.5 3.5v13M12.5 3.5v13" /></svg>;
     // レイアウト
     case 'l1':
       return <svg {...p}><rect x="2.5" y="3.5" width="15" height="13" rx="2" /></svg>;
