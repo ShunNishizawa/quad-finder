@@ -170,6 +170,9 @@ body.resizing * { pointer-events: none; }
 .tb-btn.on { color: var(--accent); background: var(--accent-soft); }
 .tb-title { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .tb-spacer { flex: 1; align-self: stretch; }
+.tb-workspace { gap: 5px; max-width: 160px; min-width: 0; flex-shrink: 0.5; }
+.tb-workspace svg { flex-shrink: 0; }
+.tb-workspace span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .segmented {
   display: flex;
@@ -672,6 +675,16 @@ button.crumb:hover { background: var(--hover); color: var(--text); }
   border: 1px solid var(--border-strong); background: transparent; border-radius: 7px; padding: 5px 14px; font-size: 12.5px;
 }
 .settings-foot button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+
+.workspace-dialog { width: min(360px, calc(100% - 32px)); }
+.workspace-name-field { display: grid; gap: 6px; padding: 10px 18px 16px; color: var(--text-2); }
+.workspace-name-field input {
+  width: 100%; border: 1px solid var(--border-strong); border-radius: 7px; padding: 6px 8px;
+  background: var(--solid); color: var(--text); font: inherit; user-select: text; -webkit-user-select: text;
+}
+.workspace-name-field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.workspace-dialog .settings-foot { justify-content: flex-end; gap: 8px; }
+.workspace-dialog button:disabled { opacity: 0.45; }
 
 .name-hit { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .name-hit:has(.rename-input) { flex: 1; }

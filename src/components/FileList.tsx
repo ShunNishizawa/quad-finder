@@ -381,7 +381,7 @@ export function FileList({ paneIndex, tab, active }: Props) {
 
     const onKey = (e: KeyboardEvent) => {
       const s = store();
-      if (isTypingTarget(e.target) || renaming || s.settingsOpen) return;
+      if (isTypingTarget(e.target) || renaming || s.settingsOpen || s.workspaceDialog) return;
       const last = selection.paths[selection.paths.length - 1];
       const lastIdx = indexOf(last);
       const meta = e.metaKey;

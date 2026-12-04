@@ -6,45 +6,17 @@ import { popUndo, pushUndo, type UndoEntry } from './undo';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { dirname, isRealPath } from './path';
 import { clampColumnWidth, DEFAULT_COLUMN_WIDTHS, type ColumnKey, type ColumnWidths } from './columns';
+import {
+  clampActivePane, cloneWithNewIds, LAYOUT_COUNT, makePanes, makeTab, newId, normalizeWorkspace, snapshot,
+  type Layout, type Pane, type SortKey, type Tab, type Workspace,
+} from './workspaces';
 
-export type Layout = '1' | '2h' | '2v' | '3' | '4';
-export type SortKey = ColumnKey;
-
-export interface SortSpec {
-  key: SortKey;
-  asc: boolean;
-}
-
-export interface Tab {
-  id: string;
-  path: string;
-  history: string[];
-  index: number;
-  sort: SortSpec;
-}
-
-export interface Pane {
-  id: string;
-  tabs: Tab[];
-  activeTabId: string;
-}
+export { LAYOUT_COUNT } from './workspaces';
+export type { Layout, Pane, SortKey, SortSpec, Tab } from './workspaces';
 
 export interface Selection {
   paths: string[];
   anchor: string | null;
-}
-
-export const LAYOUT_COUNT: Record<Layout, number> = { '1': 1, '2h': 2, '2v': 2, '3': 3, '4': 4 };
-
-const uid = () => Math.random().toString(36).slice(2, 10);
-
-function makeTab(path: string): Tab {
-  return { id: uid(), path, history: [path], index: 0, sort: { key: 'name', asc: true } };
-}
-
-function makePane(path: string): Pane {
-  const t = makeTab(path);
-  return { id: uid(), tabs: [t], activeTabId: t.id };
 }
 
 export interface Job {
@@ -73,11 +45,17 @@ export const useJobStore = create<JobState>()((set) => ({
   removeJob: (id) => set((s) => ({ jobs: s.jobs.filter((job) => job.id !== id) })),
 }));
 
+export type WorkspaceDialog =
+  | { kind: 'new' | 'save-as'; initialName: string }
+  | { kind: 'rename'; initialName: string; workspaceId: string };
+
 interface State {
   homeDir: string;
   layout: Layout;
   panes: Pane[]; // 常に4つ保持し、レイアウトに応じて表示数を変える
   activePane: number;
+  workspaces: Workspace[];
+  currentWorkspaceId: string;
   showHidden: boolean;
   showPreview: boolean;
   previewWidth: number;
@@ -88,6 +66,7 @@ interface State {
   settingsOpen: boolean;
 
   // 以下は保存しない
+  workspaceDialog: WorkspaceDialog | null;
   selections: Record<string, Selection>;
   filters: Record<string, string>;
   preview: Entry | null;
@@ -103,6 +82,12 @@ interface State {
   setAppearance(patch: Partial<Appearance>): void;
   resetAppearance(): void;
   setSettingsOpen(open: boolean): void;
+  setWorkspaceDialog(dialog: WorkspaceDialog | null): void;
+  saveWorkspaceAs(name: string): void;
+  newWorkspace(name: string): void;
+  switchWorkspace(id: string): void;
+  renameWorkspace(id: string, name: string): void;
+  deleteWorkspace(id: string): void;
   setHome(home: string): void;
   setLayout(l: Layout): void;
   focusPane(i: number): void;
@@ -136,6 +121,38 @@ export function activeTab(p: Pane): Tab {
   return p.tabs.find((t) => t.id === p.activeTabId) ?? p.tabs[0];
 }
 
+const DEFAULT_WORKSPACE_NAME = 'ワークスペース 1';
+
+/** 現在のエントリには表示中の状態を使い、残りは保存済みの状態を使う。 */
+function snapshotCurrent(state: State): Workspace[] {
+  return state.workspaces.map((ws) => ws.id === state.currentWorkspaceId ? snapshot(state, ws.id, ws.name) : ws);
+}
+
+function workspaceView(ws: Workspace) {
+  return {
+    currentWorkspaceId: ws.id,
+    layout: ws.layout,
+    panes: ws.panes,
+    activePane: clampActivePane(ws.activePane, ws.layout),
+    preview: null,
+    renameRequest: null,
+  };
+}
+
+function readWorkspaces(raw: unknown): Workspace[] {
+  if (!Array.isArray(raw)) return [];
+  const usedPaneAndTabIds = new Set<string>();
+  const usedWorkspaceIds = new Set<string>();
+  const workspaces: Workspace[] = [];
+  for (const entry of raw as unknown[]) {
+    const ws = normalizeWorkspace(entry, usedPaneAndTabIds);
+    if (!ws || usedWorkspaceIds.has(ws.id)) continue;
+    usedWorkspaceIds.add(ws.id);
+    workspaces.push(ws);
+  }
+  return workspaces;
+}
+
 export const useStore = create<State>()(
   persist(
     (set, get) => {
@@ -151,12 +168,22 @@ export const useStore = create<State>()(
         set((s) => ({ panes: s.panes.map((p, i) => (i === pane ? fn(p) : p)) }));
 
       let toastTimer: ReturnType<typeof setTimeout> | undefined;
+      const showToast = (message: string, patch: Partial<State> = {}) => {
+        clearTimeout(toastTimer);
+        set({ ...patch, toast: message });
+        toastTimer = setTimeout(() => set({ toast: null }), 3500);
+      };
+      const addWorkspace = (state: State, ws: Workspace, message: string) => {
+        showToast(message, { ...workspaceView(ws), workspaces: [...snapshotCurrent(state), ws] });
+      };
+      const initial = snapshot({
+        layout: '4', panes: makePanes(''), activePane: 0,
+      }, newId(), DEFAULT_WORKSPACE_NAME);
 
       return {
         homeDir: '',
-        layout: '4',
-        panes: [makePane(''), makePane(''), makePane(''), makePane('')],
-        activePane: 0,
+        ...workspaceView(initial),
+        workspaces: [initial],
         showHidden: false,
         showPreview: true,
         previewWidth: 300,
@@ -165,12 +192,11 @@ export const useStore = create<State>()(
         collapsed: {},
         appearance: DEFAULT_APPEARANCE,
         settingsOpen: false,
+        workspaceDialog: null,
         selections: {},
         filters: {},
-        preview: null,
         clipboard: null,
         toast: null,
-        renameRequest: null,
         undoHistory: [],
         recordUndo: (entry) => set((s) => ({ undoHistory: pushUndo(s.undoHistory, entry) })),
         takeUndo() {
@@ -183,14 +209,66 @@ export const useStore = create<State>()(
         setAppearance: (patch) => set((s) => ({ appearance: { ...s.appearance, ...patch } })),
         resetAppearance: () => set({ appearance: DEFAULT_APPEARANCE }),
         setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+        setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
+
+        saveWorkspaceAs(name) {
+          const trimmed = name.trim();
+          if (!trimmed) return;
+          const state = get();
+          const copy = cloneWithNewIds(snapshot(state, state.currentWorkspaceId, trimmed));
+          addWorkspace(state, copy, `“${trimmed}” として保存しました`);
+        },
+
+        newWorkspace(name) {
+          const trimmed = name.trim();
+          if (!trimmed) return;
+          const state = get();
+          const ws = snapshot({ layout: state.layout, panes: makePanes(state.homeDir), activePane: 0 }, newId(), trimmed);
+          addWorkspace(state, ws, `“${trimmed}” を作成しました`);
+        },
+
+        switchWorkspace(id) {
+          const state = get();
+          if (id === state.currentWorkspaceId) return;
+          const ws = state.workspaces.find((entry) => entry.id === id);
+          if (!ws) return;
+          showToast(`“${ws.name}” に切り替えました`, { ...workspaceView(ws), workspaces: snapshotCurrent(state) });
+        },
+
+        renameWorkspace(id, name) {
+          const trimmed = name.trim();
+          const state = get();
+          const ws = state.workspaces.find((entry) => entry.id === id);
+          if (!trimmed || !ws || trimmed === ws.name) return;
+          const workspaces = snapshotCurrent(state).map((entry) => entry.id === id ? { ...entry, name: trimmed } : entry);
+          showToast(`“${trimmed}” に名前を変更しました`, { workspaces });
+        },
+
+        deleteWorkspace(id) {
+          const state = get();
+          const index = state.workspaces.findIndex((entry) => entry.id === id);
+          if (index < 0 || state.workspaces.length === 1) return;
+          const removed = state.workspaces[index];
+          const workspaces = snapshotCurrent(state).filter((entry) => entry.id !== id);
+          if (id !== state.currentWorkspaceId) {
+            showToast(`“${removed.name}” を削除しました`, { workspaces });
+            return;
+          }
+          const next = workspaces[Math.min(index, workspaces.length - 1)];
+          showToast(`“${removed.name}” を削除し、“${next.name}” に切り替えました`, {
+            ...workspaceView(next), workspaces,
+          });
+        },
 
         setHome(home) {
+          const fillHome = (panes: Pane[]) => panes.map((p) => ({
+            ...p,
+            tabs: p.tabs.map((t) => (t.path ? t : { ...t, path: home, history: [home], index: 0 })),
+          }));
           set((s) => ({
             homeDir: home,
-            panes: s.panes.map((p) => ({
-              ...p,
-              tabs: p.tabs.map((t) => (t.path ? t : { ...t, path: home, history: [home], index: 0 })),
-            })),
+            panes: fillHome(s.panes),
+            workspaces: snapshotCurrent(s).map((ws) => ({ ...ws, panes: fillHome(ws.panes) })),
           }));
         },
 
@@ -337,11 +415,7 @@ export const useStore = create<State>()(
 
         setClipboard: (clipboard) => set({ clipboard }),
 
-        showToast(msg) {
-          clearTimeout(toastTimer);
-          set({ toast: msg });
-          toastTimer = setTimeout(() => set({ toast: null }), 3500);
-        },
+        showToast,
       };
     },
     {
@@ -351,6 +425,8 @@ export const useStore = create<State>()(
         layout: s.layout,
         panes: s.panes,
         activePane: s.activePane,
+        workspaces: snapshotCurrent(s),
+        currentWorkspaceId: s.currentWorkspaceId,
         showHidden: s.showHidden,
         showPreview: s.showPreview,
         previewWidth: s.previewWidth,
@@ -361,10 +437,27 @@ export const useStore = create<State>()(
       }),
       // 古い保存データに新しい項目が無くても既定値で補う
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<State>;
+        if (persisted == null) return current;
+        const p = persisted as Partial<State>;
+        const workspaces = readWorkspaces(p.workspaces);
+        if (!workspaces.length) {
+          // 旧形式では表示中のレイアウトとペインだけが保存されていた。
+          const legacy = normalizeWorkspace({
+            id: current.currentWorkspaceId,
+            name: DEFAULT_WORKSPACE_NAME,
+            layout: p.layout ?? current.layout,
+            panes: Array.isArray(p.panes) ? p.panes : current.panes,
+            activePane: p.activePane ?? current.activePane,
+          });
+          workspaces.push(legacy ?? snapshot(current, current.currentWorkspaceId, DEFAULT_WORKSPACE_NAME));
+        }
+        const ws = workspaces.find((entry) => entry.id === p.currentWorkspaceId) ?? workspaces[0];
         return {
           ...current,
           ...p,
+          ...workspaceView(ws),
+          workspaces,
+          workspaceDialog: current.workspaceDialog,
           appearance: { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) },
           columnWidths: { ...DEFAULT_COLUMN_WIDTHS, ...p.columnWidths },
         };

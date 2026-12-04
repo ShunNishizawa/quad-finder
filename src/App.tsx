@@ -12,6 +12,7 @@ import { Toolbar } from './components/Toolbar';
 import { PaneGrid } from './components/PaneGrid';
 import { PreviewPanel } from './components/PreviewPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { WorkspaceNameDialog } from './components/WorkspaceNameDialog';
 import { TransferProgress } from './components/TransferProgress';
 import { useApplyAppearance, wallpaperBackground } from './lib/appearance';
 import { fileSrc } from './lib/api';
@@ -23,6 +24,7 @@ export default function App() {
   const showPreview = useStore((s) => s.showPreview);
   const toast = useStore((s) => s.toast);
   const settingsOpen = useStore((s) => s.settingsOpen);
+  const workspaceDialog = useStore((s) => s.workspaceDialog);
   const appearance = useStore((s) => s.appearance);
   useApplyAppearance(appearance);
 
@@ -37,7 +39,7 @@ export default function App() {
     };
     const navigate = (action: NavAction) => {
       const s = useStore.getState();
-      if (!s.settingsOpen) s[action](targetPane());
+      if (!s.settingsOpen && !s.workspaceDialog) s[action](targetPane());
     };
     const move = (e: MouseEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; };
     const up = (e: MouseEvent) => {
@@ -57,10 +59,14 @@ export default function App() {
   // macOS のメニューバーからのショートカット
   useEffect(() => {
     if (!isTauri) return;
-    const settings = listen('open-settings', () => useStore.getState().setSettingsOpen(true));
+    const settings = listen('open-settings', () => {
+      const s = useStore.getState();
+      if (!s.workspaceDialog) s.setSettingsOpen(true);
+    });
     const undo = listen('undo-shortcut', () => {
+      const s = useStore.getState();
       if (isTypingTarget(document.activeElement)) document.execCommand('undo');
-      else if (!useStore.getState().settingsOpen) void undoLastOperation();
+      else if (!s.settingsOpen && !s.workspaceDialog) void undoLastOperation();
     });
     return () => {
       void settings.then((unlisten) => unlisten());
@@ -82,6 +88,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = useStore.getState();
+      if (s.workspaceDialog) return;
       const p = s.activePane;
       const pane = s.panes[p];
       const meta = e.metaKey;
@@ -117,10 +124,14 @@ export default function App() {
       } else if (e.key === 'Tab' && !meta && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         nextPane(e.shiftKey ? -1 : 1);
-      } else if (meta && e.altKey && /^Digit[1-5]$/.test(e.code)) {
+      } else if (meta && e.ctrlKey && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        e.preventDefault();
+        const ws = s.workspaces[Number(e.code.slice(5)) - 1];
+        if (ws) s.switchWorkspace(ws.id);
+      } else if (meta && e.altKey && !e.ctrlKey && /^Digit[1-5]$/.test(e.code)) {
         e.preventDefault();
         s.setLayout(LAYOUT_KEYS[Number(e.code.slice(5)) - 1]);
-      } else if (meta && !e.altKey && /^Digit[1-4]$/.test(e.code)) {
+      } else if (meta && !e.altKey && !e.ctrlKey && /^Digit[1-4]$/.test(e.code)) {
         e.preventDefault();
         const i = Number(e.code.slice(5)) - 1;
         if (i < LAYOUT_COUNT[s.layout]) s.focusPane(i);
@@ -177,6 +188,7 @@ export default function App() {
         </div>
       </div>
       {settingsOpen && <SettingsPanel />}
+      {workspaceDialog && <WorkspaceNameDialog dialog={workspaceDialog} />}
       {toast && <div className="toast" ref={measureToast}>{toast}</div>}
     </div>
   );
