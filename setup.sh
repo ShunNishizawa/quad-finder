@@ -32,4 +32,5 @@ rm -rf "$HOME/Applications/QuadFinder.app"
 cp -R "$APP" "$HOME/Applications/"
 
 echo "✓ ~/Applications/QuadFinder.app にインストールしました"
+/System/Library/CoreServices/pbs -update || true
 open "$HOME/Applications/QuadFinder.app"

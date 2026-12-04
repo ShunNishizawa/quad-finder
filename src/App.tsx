@@ -3,7 +3,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { listen } from '@tauri-apps/api/event';
 import { api, isTauri } from './lib/api';
 import { useStore, activeTab, LAYOUT_COUNT, type Layout } from './lib/store';
-import type { SidebarData } from './lib/types';
+import type { OpenTarget, SidebarData } from './lib/types';
 import { navKeyAction, mouseButtonAction, type NavAction } from './lib/navInput';
 import { isTypingTarget } from './lib/dnd';
 import { nextPane, transfer, undoLastOperation } from './lib/actions';
@@ -74,14 +74,46 @@ export default function App() {
     };
   }, []);
 
-  // 起動時：ホームフォルダとサイドバー項目を取得
+  // ホームを設定し、イベントを購読してから起動時の要求を受け取る。
   useEffect(() => {
-    api.sidebar().then((d) => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let receivedDuringStartup: OpenTarget[] | null = [];
+    const initialize = async () => {
+      const d = await api.sidebar();
+      if (disposed) return;
       setSidebar(d);
       const s = useStore.getState();
       s.setHome(d.home);
       s.initFavorites(d.favorites);
-    });
+
+      if (isTauri) {
+        const stop = await listen<OpenTarget[]>('open-targets', ({ payload }) => {
+          if (disposed) return;
+          if (receivedDuringStartup) receivedDuringStartup.push(...payload);
+          else useStore.getState().openTargets(payload);
+        });
+        if (disposed) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+      }
+
+      const pending = await api.takePendingOpen().catch((error) => {
+        console.error('起動時に開く項目を取得できませんでした', error);
+        return [];
+      });
+      if (disposed) return;
+      const targets = [...pending, ...(receivedDuringStartup ?? [])];
+      receivedDuringStartup = null;
+      useStore.getState().openTargets(targets);
+    };
+    void initialize().catch((error) => console.error('アプリの初期化に失敗しました', error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // アプリ全体のショートカット

@@ -50,6 +50,54 @@ it('inherits the current view when opening a tab with the new-tab shortcut', () 
   expect(activeTab(useStore.getState().panes[0])).toMatchObject({ path: '/other', view: 'list' });
 });
 
+it('reuses the active tab when opening its folder and selects the requested files', () => {
+  const s = useStore.getState();
+  s.navigate(2, '/folder');
+  s.focusPane(2);
+  const pane = useStore.getState().panes[2];
+  const files = ['/folder/z.txt', '/folder/a.txt'];
+  s.setFilter(pane.activeTabId, 'unrelated');
+
+  s.openTargets([{ dir: '/folder', select: files }]);
+
+  const after = useStore.getState();
+  expect(after.selections[pane.activeTabId]).toMatchObject({ paths: files, anchor: files[1] });
+  expect(after.panes[2]).toEqual(pane);
+  expect(after.filters[pane.activeTabId]).toBe('');
+});
+
+it('opens a different folder in a new tab in the active pane', () => {
+  const s = useStore.getState();
+  s.setHome('/home');
+  s.focusPane(2);
+  const before = useStore.getState();
+
+  s.openTargets([{ dir: '/folder', select: [] }]);
+
+  const after = useStore.getState();
+  expect(after.activePane).toBe(2);
+  expect(after.panes[0]).toBe(before.panes[0]);
+  expect(after.panes[2].tabs.map((tab) => tab.path)).toEqual(['/home', '/folder']);
+  expect(activeTab(after.panes[2]).path).toBe('/folder');
+});
+
+it('opens targets in order and leaves the last tab active', () => {
+  const s = useStore.getState();
+  s.setHome('/home');
+  s.openTargets([
+    { dir: '/folder', select: ['/folder/file.txt'] },
+    { dir: '/other', select: [] },
+  ]);
+
+  const after = useStore.getState();
+  const pane = after.panes[0];
+  expect(pane.tabs.map((tab) => tab.path)).toEqual(['/home', '/folder', '/other']);
+  expect(activeTab(pane).path).toBe('/other');
+  expect(after.selections[pane.tabs[1].id]).toMatchObject({
+    paths: ['/folder/file.txt'], anchor: '/folder/file.txt',
+  });
+});
+
 it('clamps and persists the shared column widths', async () => {
   const { setColumnWidth } = useStore.getState();
   setColumnWidth('name', 40);

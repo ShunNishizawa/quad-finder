@@ -4,7 +4,7 @@
  */
 import { Channel, invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Entry, SidebarData, Tag, TextPreview } from './types';
+import type { Entry, OpenTarget, SidebarData, Tag, TextPreview } from './types';
 import { mock, mockFileSrc } from './mock';
 import { dirname } from './path';
 import type { Progress } from './progress';
@@ -66,6 +66,7 @@ export const api = {
   fileInfo: (path: string) => call<Entry>('file_info', { path }),
   countChildren: (path: string) => call<number>('count_children', { path }),
   sidebar: () => call<SidebarData>('sidebar_locations'),
+  takePendingOpen: () => call<OpenTarget[]>('take_pending_open'),
 
   openPath: (path: string) => call<void>('open_path', { path }),
   reveal: (path: string) => call<void>('reveal_in_finder', { path }),
