@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Entry, Loc } from './types';
+import type { Progress } from './progress';
+import { popUndo, pushUndo, type UndoEntry } from './undo';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { dirname, isRealPath } from './path';
 import { clampColumnWidth, DEFAULT_COLUMN_WIDTHS, type ColumnKey, type ColumnWidths } from './columns';
@@ -45,6 +47,32 @@ function makePane(path: string): Pane {
   return { id: uid(), tabs: [t], activeTabId: t.id };
 }
 
+export interface Job {
+  id: string;
+  kind: 'copy' | 'move';
+  destination: string;
+  startedAt: number;
+  progress: Progress | null;
+  cancelling: boolean;
+}
+
+interface JobState {
+  jobs: Job[];
+  addJob(job: Job): void;
+  updateJob(id: string, patch: Partial<Pick<Job, 'progress' | 'cancelling'>>): void;
+  removeJob(id: string): void;
+}
+
+export const useJobStore = create<JobState>()((set) => ({
+  jobs: [],
+  addJob: (job) => set((s) => ({ jobs: [...s.jobs, job] })),
+  updateJob: (id, patch) => set((s) => {
+    if (!s.jobs.some((job) => job.id === id)) return s;
+    return { jobs: s.jobs.map((job) => job.id === id ? { ...job, ...patch } : job) };
+  }),
+  removeJob: (id) => set((s) => ({ jobs: s.jobs.filter((job) => job.id !== id) })),
+}));
+
 interface State {
   homeDir: string;
   layout: Layout;
@@ -66,6 +94,10 @@ interface State {
   clipboard: string[] | null;
   toast: string | null;
   renameRequest: string | null;
+  undoHistory: UndoEntry[];
+
+  recordUndo(entry: UndoEntry): void;
+  takeUndo(): UndoEntry | undefined;
 
   requestRename(path: string | null): void;
   setAppearance(patch: Partial<Appearance>): void;
@@ -139,6 +171,13 @@ export const useStore = create<State>()(
         clipboard: null,
         toast: null,
         renameRequest: null,
+        undoHistory: [],
+        recordUndo: (entry) => set((s) => ({ undoHistory: pushUndo(s.undoHistory, entry) })),
+        takeUndo() {
+          const { history, entry } = popUndo(get().undoHistory);
+          if (entry) set({ undoHistory: history });
+          return entry;
+        },
 
         requestRename: (renameRequest) => set({ renameRequest }),
         setAppearance: (patch) => set((s) => ({ appearance: { ...s.appearance, ...patch } })),

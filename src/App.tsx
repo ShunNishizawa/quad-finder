@@ -6,12 +6,13 @@ import { useStore, activeTab, LAYOUT_COUNT, type Layout } from './lib/store';
 import type { SidebarData } from './lib/types';
 import { navKeyAction, mouseButtonAction, type NavAction } from './lib/navInput';
 import { isTypingTarget } from './lib/dnd';
-import { nextPane, transfer } from './lib/actions';
+import { nextPane, transfer, undoLastOperation } from './lib/actions';
 import { Sidebar } from './components/Sidebar';
 import { Toolbar } from './components/Toolbar';
 import { PaneGrid } from './components/PaneGrid';
 import { PreviewPanel } from './components/PreviewPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { TransferProgress } from './components/TransferProgress';
 import { useApplyAppearance, wallpaperBackground } from './lib/appearance';
 import { fileSrc } from './lib/api';
 
@@ -53,11 +54,18 @@ export default function App() {
     };
   }, []);
 
-  // メニューバーの「設定…」(⌘,)
+  // macOS のメニューバーからのショートカット
   useEffect(() => {
     if (!isTauri) return;
-    const p = listen('open-settings', () => useStore.getState().setSettingsOpen(true));
-    return () => void p.then((f) => f());
+    const settings = listen('open-settings', () => useStore.getState().setSettingsOpen(true));
+    const undo = listen('undo-shortcut', () => {
+      if (isTypingTarget(document.activeElement)) document.execCommand('undo');
+      else if (!useStore.getState().settingsOpen) void undoLastOperation();
+    });
+    return () => {
+      void settings.then((unlisten) => unlisten());
+      void undo.then((unlisten) => unlisten());
+    };
   }, []);
 
   // 起動時：ホームフォルダとサイドバー項目を取得
@@ -92,6 +100,7 @@ export default function App() {
       if (isTypingTarget(e.target)) return;
 
       const navigation = navKeyAction(e);
+      // ⌘Z はメニュー「取り消す」（undo-shortcut イベント）だけで処理する（二重に取り消さないため）
       if (navigation) {
         e.preventDefault();
         s[navigation](p);
@@ -162,14 +171,28 @@ export default function App() {
         <div className="content">
           <div className="panes">
             <PaneGrid />
+            <TransferProgress />
           </div>
           {showPreview && <PreviewPanel />}
         </div>
       </div>
       {settingsOpen && <SettingsPanel />}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" ref={measureToast}>{toast}</div>}
     </div>
   );
+}
+
+function measureToast(toast: HTMLDivElement | null) {
+  const app = toast?.parentElement;
+  if (!toast || !app) return;
+  const update = () => app.style.setProperty('--toast-height', `${toast.offsetHeight}px`);
+  const observer = new ResizeObserver(update);
+  update();
+  observer.observe(toast);
+  return () => {
+    observer.disconnect();
+    app.style.removeProperty('--toast-height');
+  };
 }
 
 /** 背景（単色・グラデーション・画像） */

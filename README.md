@@ -96,6 +96,7 @@ Finder で `QuadFinderをインストール.command` をダブルクリックし
 | ⌥⌘V | 移動（コピーしたファイルをここへ移す） |
 | ⌥⌘C | 絶対パスをコピー（何も選択していなければ今のフォルダのパス） |
 | ⌘D | 複製 |
+| ⌘Z | 直前のファイル操作を取り消す |
 | Return | 開く |
 | F2 | 名前を変更（右クリック →「名前を変更」でも可） |
 | ⇧⌘N | 新規フォルダ |
@@ -151,17 +152,21 @@ src/
     PathBar.tsx           パスバー
     PreviewPanel.tsx      プレビュー
     SettingsPanel.tsx     外観の設定
+    TransferProgress.tsx  コピー・移動の進み具合とキャンセル
   lib/
     store.ts              状態管理（Zustand。ワークスペースを自動保存）
     api.ts                Rust コマンドの呼び出し（ブラウザで動かすときは mock.ts）
     actions.ts            ファイル操作（コピー・ペースト・絶対パスや相対パスのコピーなど）
+    undo.ts               取り消し履歴と逆操作
+    progress.ts           進捗表示の文言と表示タイミング
     useDirectory.ts       一覧の取得と FSEvents での監視
     path.ts               パスの表示名・タグや検索の擬似パス
     navInput.ts           戻る/進むの入力判定（キー・マウスボタン・スワイプ）
     marquee.ts            ドラッグ範囲選択の計算
     appearance.ts         テーマ・背景・透過の定義と適用
 src-tauri/src/
-  fsops.rs                一覧・コピー・移動・名前変更・ゴミ箱・サイドバー・パスのコピー（絶対・Git ルート基準の相対）
+  fsops.rs                一覧・新規フォルダ・名前変更・ゴミ箱・サイドバー・パスのコピー（絶対・Git ルート基準の相対）
+  transfer.rs             コピー・移動の進捗、キャンセル、元の場所への復元
   pasteboard.rs           macOS のクリップボードとのファイルのやり取り（NSPasteboard）
   search.rs               Spotlight 検索（mdfind）
   mouse_nav.rs            マウスのサイドボタンの検出（NSEvent）
@@ -186,6 +191,5 @@ src-tauri/src/
 ## 今後の予定
 
 - カラム表示・アイコン表示
-- コピー・移動の進み具合の表示と、取り消し（⌘Z）
 - ワークスペースに名前を付けて、複数保存・切り替え
 - Finder の右クリックメニューに「QuadFinderで開く」を追加（Finder Sync Extension）
