@@ -1,6 +1,7 @@
 /** UIの複数箇所から使うファイル操作（エラーはトーストで表示） */
 import { api, isTauri } from './api';
-import { errorMessage, useStore, activeTab, LAYOUT_COUNT } from './store';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { errorMessage, useStore, activeTab, LAYOUT_COUNT, type Tab } from './store';
 import type { Entry, Tag } from './types';
 import { FINDER_TAGS } from './types';
 import { basename, isRealPath } from './path';
@@ -46,8 +47,33 @@ export function rename(path: string, name: string) {
   return guard(() => api.rename(path, name));
 }
 
-export function quickLook(path: string) {
-  return guard(() => api.quickLook(path));
+let quickLookOrigin: { tabId: string; tabPath: string; paths: Set<string> } | null = null;
+let quickLookListener: Promise<UnlistenFn> | undefined;
+
+export function quickLook(paths: string[], index: number, tab: Tab) {
+  return guard(async () => {
+    if (isTauri) {
+      quickLookListener ??= listen<string>('quicklook-index', ({ payload: path }) => {
+        const origin = quickLookOrigin;
+        if (!origin?.paths.has(path)) return;
+        const state = useStore.getState();
+        const tabStillOpen = state.panes.some((pane) =>
+          pane.tabs.some((item) => item.id === origin.tabId && item.path === origin.tabPath),
+        );
+        if (tabStillOpen) state.setSelection(origin.tabId, [path], path);
+      });
+      await quickLookListener;
+    }
+    const opened = await api.quickLook(paths, index);
+    quickLookOrigin = opened ? { tabId: tab.id, tabPath: tab.path, paths: new Set(paths) } : null;
+    return opened;
+  });
+}
+
+export function quickLookSelection(paths: string[], focused = paths.at(-1)): { paths: string[]; index: number } | null {
+  if (!paths.length) return null;
+  const index = focused === undefined ? -1 : paths.indexOf(focused);
+  return { paths, index: index < 0 ? paths.length - 1 : index };
 }
 
 export function reveal(path: string) {

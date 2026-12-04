@@ -9,7 +9,7 @@ import { formatDate, formatSize, kindOf } from '../lib/format';
 import { dirname, displayName, isRealPath, parseSearchPath, searchPath } from '../lib/path';
 import { DND_DIRS, DND_FILES, has, read, isCopy, isTypingTarget } from '../lib/dnd';
 import {
-  transfer, trash, openEntry, rename, quickLook, reveal, toggleTag, copyToClipboard, copyPaths, copyRelativePaths, paste, readPasteSource, newFolder, FINDER_TAGS,
+  transfer, trash, openEntry, rename, quickLook, quickLookSelection, reveal, toggleTag, copyToClipboard, copyPaths, copyRelativePaths, paste, readPasteSource, newFolder, FINDER_TAGS,
 } from '../lib/actions';
 import { popupMenu, type MenuSpec } from '../lib/contextMenu';
 import { FileIcon } from './Icons';
@@ -330,7 +330,10 @@ export function FileList({ paneIndex, tab, active }: Props) {
       { label: n > 1 ? `${n} 項目をコピー` : `“${row.name}”をコピー`, action: () => void copyToClipboard(paths) },
       { label: n > 1 ? `${n} 項目の絶対パスをコピー` : '絶対パスをコピー', action: () => void copyPaths(paths) },
       { label: n > 1 ? `${n} 項目の相対パスをコピー` : '相対パスをコピー', action: () => void copyRelativePaths(paths) },
-      { label: 'Quick Look', action: () => void quickLook(row.path) },
+      { label: 'Quick Look', action: () => {
+        const preview = quickLookSelection(paths, row.path);
+        if (preview) void quickLook(preview.paths, preview.index, tab);
+      } },
       { label: 'Finderで表示', action: () => void reveal(row.path) },
       '-',
       {
@@ -413,7 +416,8 @@ export function FileList({ paneIndex, tab, active }: Props) {
         if (selection.paths.length === 1) setRenaming(selection.paths[0]);
       } else if (e.key === ' ' && !meta) {
         e.preventDefault();
-        if (last) void quickLook(last);
+        const preview = quickLookSelection(selection.paths);
+        if (preview) void quickLook(preview.paths, preview.index, tab);
       } else if (meta && e.key === 'Backspace') {
         e.preventDefault();
         void trash(selection.paths);

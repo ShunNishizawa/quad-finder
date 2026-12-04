@@ -15,6 +15,7 @@ const HOME = '/Users/shun';
 const now = Date.now();
 const day = 86400000;
 const nodes = new Map<string, Node>();
+let quickLookVisible = false;
 
 function add(path: string, isDir: boolean, size = 0, ageDays = 0, tags: Tag[] = []) {
   nodes.set(path, { isDir, size, modified: now - ageDays * day - Math.random() * 3600000, tags });
@@ -147,7 +148,17 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
       truncated: false, binary: false,
     });
     case 'thumbnail': return delay(null);
-    case 'quick_look': return delay(true);
+    case 'quick_look': {
+      const paths = a.paths as string[];
+      const index = a.index as number;
+      if (quickLookVisible) {
+        quickLookVisible = false;
+        return delay(false);
+      }
+      if (!paths[index]) throw new Error('Quick Look の項目が選択されていません');
+      quickLookVisible = true;
+      return delay(true);
+    }
     default: return delay(null);
   }
 }

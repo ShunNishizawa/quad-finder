@@ -97,11 +97,17 @@ export const api = {
 
   readText: (path: string, maxBytes = 256 * 1024) => call<TextPreview>('read_text', { path, maxBytes }),
   thumbnail: (path: string, size = 512) => call<string | null>('thumbnail', { path, size }),
-  quickLook: (path: string) => call<boolean>('quick_look', { path }),
+  quickLook: (paths: string[], index: number) => call<boolean>('quick_look', { paths, index }),
   allowAsset: (path: string) => call<void>('allow_asset', { path }),
 };
 
 /** ローカルファイルを <img> / <video> / <iframe> で読むためのURL */
 export function fileSrc(path: string): string {
   return isTauri ? convertFileSrc(path) : mockFileSrc(path);
+}
+
+export function fileIconUrl(path: string, size: number): string | null {
+  if (!isTauri) return null;
+  const pixels = Math.min(512, Math.max(16, Math.round(size * (window.devicePixelRatio || 1))));
+  return `fileicon://localhost/${encodeURIComponent(path)}?size=${pixels}`;
 }

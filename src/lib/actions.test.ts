@@ -1,5 +1,16 @@
 import { expect, it } from 'vitest';
-import { choosePasteSource, pathsToText } from './actions';
+import { choosePasteSource, pathsToText, quickLookSelection } from './actions';
+
+it('starts Quick Look at the last focused selection and keeps all selected paths', () => {
+  expect(quickLookSelection(['/b', '/a', '/c'])).toEqual({ paths: ['/b', '/a', '/c'], index: 2 });
+  expect(quickLookSelection(['/a'])).toEqual({ paths: ['/a'], index: 0 });
+});
+
+it('starts Quick Look at the clicked row when it belongs to the selection', () => {
+  expect(quickLookSelection(['/b', '/a'], '/b')).toEqual({ paths: ['/b', '/a'], index: 0 });
+  expect(quickLookSelection(['/b', '/a'], '/c')).toEqual({ paths: ['/b', '/a'], index: 1 });
+  expect(quickLookSelection([])).toBeNull();
+});
 
 it('converts a single path to text', () => {
   expect(pathsToText(['/Users/shun/書類/企画書.pdf'])).toBe('/Users/shun/書類/企画書.pdf');

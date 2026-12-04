@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type React from 'react';
 import ReactMarkdown from 'react-markdown';
-import { useStore } from '../lib/store';
+import { activeTab, useStore } from '../lib/store';
 import { api, fileSrc } from '../lib/api';
 import type { Entry, TextPreview } from '../lib/types';
 import { TAG_COLORS } from '../lib/types';
@@ -136,7 +136,7 @@ function PreviewContent({ entry }: { entry: Entry }) {
 
       <div className="preview-actions">
         <button onClick={() => openEntry(pane, entry)}>開く</button>
-        <button onClick={() => void quickLook(entry.path)}>Quick Look</button>
+        <button onClick={() => void quickLook([entry.path], 0, activeTab(useStore.getState().panes[pane]))}>Quick Look</button>
         <button onClick={() => void reveal(entry.path)}>Finderで表示</button>
       </div>
     </div>

@@ -1,6 +1,7 @@
 mod search;
 mod mouse_nav;
 mod fsops;
+mod icons;
 mod pasteboard;
 mod preview;
 mod tags;
@@ -69,6 +70,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("fileicon", icons::serve)
         .menu(build_menu)
         .on_menu_event(|app, event| {
             if event.id() == "settings" {
@@ -79,7 +81,6 @@ pub fn run() {
             mouse_nav::install(app.handle());
             let watchers = watch::Watchers::new(app.handle().clone())?;
             app.manage(watchers);
-            app.manage(preview::QuickLookState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
