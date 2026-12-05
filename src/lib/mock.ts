@@ -2,6 +2,8 @@
  * ブラウザ確認用のモック。Tauri上では使われない。
  */
 import type { Entry, SidebarData, Tag } from './types';
+import type { Progress } from './progress';
+import type { PathPair } from './undo';
 import { basename, dirname, join } from './path';
 
 interface Node {
@@ -16,6 +18,7 @@ const now = Date.now();
 const day = 86400000;
 const nodes = new Map<string, Node>();
 let quickLookVisible = false;
+const activeTransfers = new Map<string, { cancelled: boolean }>();
 
 function add(path: string, isDir: boolean, size = 0, ageDays = 0, tags: Tag[] = []) {
   nodes.set(path, { isDir, size, modified: now - ageDays * day - Math.random() * 3600000, tags });
@@ -76,6 +79,17 @@ function uniq(dir: string, name: string) {
   return p;
 }
 
+function tree(path: string) {
+  return [...nodes].filter(([p]) => p === path || p.startsWith(path + '/'));
+}
+
+function transferTree(from: string, to: string, move: boolean) {
+  for (const [p, n] of tree(from)) {
+    if (move) nodes.delete(p);
+    nodes.set(to + p.slice(from.length), { ...n });
+  }
+}
+
 export async function mock(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   const s = (k: string) => a[k] as string;
   switch (cmd) {
@@ -93,6 +107,7 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     }
     case 'write_file_urls': return;
     case 'read_file_urls': return [];
+    case 'take_pending_open': return [];
     case 'list_dir': {
       const dir = s('path');
       const out = [...nodes.keys()].filter((p) => p !== '/' && dirname(p) === dir).map(entry);
@@ -123,24 +138,77 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case 'tagged_files': return delay([...nodes.entries()].filter(([, n]) => n.tags.some((t) => t.name === s('tag'))).map(([p]) => entry(p)));
     case 'create_folder': { const p = uniq(s('dir'), '名称未設定フォルダ'); add(p, true); return delay(p); }
     case 'rename_item': {
-      const from = s('path'); const to = join(dirname(from), s('newName'));
-      for (const [p, n] of [...nodes]) if (p === from || p.startsWith(from + '/')) { nodes.delete(p); nodes.set(to + p.slice(from.length), n); }
+      const from = s('path');
+      const name = a.preserveWhitespace ? s('newName') : s('newName').trim();
+      const to = join(dirname(from), name);
+      if (!nodes.has(from)) throw new Error(`「${from}」が見つかりません`);
+      if (from === to) return delay(to);
+      if (nodes.has(to)) throw new Error(`「${name}」という名前はすでに使用されています`);
+      transferTree(from, to, true);
       return delay(to);
     }
-    case 'move_to_trash': for (const p of a.paths as string[]) for (const k of [...nodes.keys()]) if (k === p || k.startsWith(p + '/')) nodes.delete(k); return delay(null);
+    case 'move_to_trash': {
+      return delay((a.paths as string[]).map((from) => {
+        if (!nodes.has(from)) return { from, to: null, error: `「${from}」が見つかりません` };
+        const to = uniq(`${HOME}/.Trash`, basename(from));
+        transferTree(from, to, true);
+        return { from, to, error: null };
+      }));
+    }
+    case 'restore_items': {
+      return delay((a.pairs as PathPair[]).map(({ from, to }) => {
+        if (nodes.has(from)) return { from, to, error: `${from}: 元の場所に同名の項目があります` };
+        if (!nodes.has(to) || !nodes.has(dirname(from))) return { from, to, error: `${from}: 復元できません` };
+        transferTree(to, from, true);
+        return { from, to, error: null };
+      }));
+    }
+    case 'cancel_job': {
+      const job = activeTransfers.get(s('jobId'));
+      if (job) job.cancelled = true;
+      return;
+    }
     case 'copy_items':
     case 'move_items': {
-      const dest = s('destDir'); const out: string[] = [];
-      for (const src of a.sources as string[]) {
-        if (cmd === 'move_items' && dirname(src) === dest) continue;
-        const to = uniq(dest, basename(src));
-        for (const [p, n] of [...nodes]) if (p === src || p.startsWith(src + '/')) {
-          nodes.set(to + p.slice(src.length), { ...n });
-          if (cmd === 'move_items') nodes.delete(p);
+      const dest = s('destDir');
+      const id = s('jobId');
+      const moving = cmd === 'move_items';
+      const send = a.onProgress as (progress: Progress) => void;
+      const completed: PathPair[] = [];
+      const plan = (a.sources as string[])
+        .filter((src) => !moving || dirname(src) !== dest)
+        .map((from) => {
+          const entries = tree(from);
+          return { from, items: moving ? 1 : entries.length, bytes: moving ? 0 : entries.reduce((sum, [, node]) => sum + node.size, 0) };
+        });
+      const progress = {
+        totalItems: plan.reduce((sum, item) => sum + item.items, 0),
+        totalBytes: plan.reduce((sum, item) => sum + item.bytes, 0),
+        doneItems: 0, doneBytes: 0, current: '',
+      };
+      const job = { cancelled: false };
+      activeTransfers.set(id, job);
+      try {
+        send({ ...progress });
+        for (const { from, items, bytes } of plan) {
+          await delay(null);
+          if (job.cancelled) break;
+          if (!nodes.has(from) || dest === from || dest.startsWith(from + '/')) {
+            return { completed, cancelled: false, error: `「${from}」をコピー・移動できません` };
+          }
+          const to = uniq(dest, basename(from));
+          transferTree(from, to, moving);
+          completed.push({ from, to });
+          progress.doneItems += items;
+          progress.doneBytes += bytes;
+          progress.current = basename(from);
+          send({ ...progress });
         }
-        out.push(to);
+        return { completed, cancelled: job.cancelled, error: null };
+      } finally {
+        send({ ...progress, current: '' });
+        activeTransfers.delete(id);
       }
-      return delay(out);
     }
     case 'set_tags': { const n = nodes.get(s('path')); if (n) n.tags = a.tags as Tag[]; return delay(null); }
     case 'read_text': return delay({

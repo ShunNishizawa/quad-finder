@@ -2,11 +2,25 @@
  * Rust（Tauriコマンド）へのラッパー。
  * ブラウザで `npm run dev` したときはモックのファイルシステムで動くので、UIだけの確認もできる。
  */
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { Channel, invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Entry, SidebarData, Tag, TextPreview } from './types';
+import type { Entry, OpenTarget, SidebarData, Tag, TextPreview } from './types';
 import { mock, mockFileSrc } from './mock';
 import { dirname } from './path';
+import type { Progress } from './progress';
+import type { PathPair } from './undo';
+
+export interface TransferResult {
+  completed: PathPair[];
+  cancelled: boolean;
+  error: string | null;
+}
+
+export interface ItemResult {
+  from: string;
+  to: string | null;
+  error: string | null;
+}
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -52,6 +66,7 @@ export const api = {
   fileInfo: (path: string) => call<Entry>('file_info', { path }),
   countChildren: (path: string) => call<number>('count_children', { path }),
   sidebar: () => call<SidebarData>('sidebar_locations'),
+  takePendingOpen: () => call<OpenTarget[]>('take_pending_open'),
 
   openPath: (path: string) => call<void>('open_path', { path }),
   reveal: (path: string) => call<void>('reveal_in_finder', { path }),
@@ -61,26 +76,30 @@ export const api = {
   readFileUrls: () => call<string[]>('read_file_urls'),
 
   async trash(paths: string[]) {
-    await call<void>('move_to_trash', { paths });
-    touched(...paths);
+    const results = await call<ItemResult[]>('move_to_trash', { paths });
+    touched(...results.filter((item) => !item.error).flatMap(({ from, to }) => to ? [from, to] : [from]));
+    return results;
   },
-  async copy(sources: string[], destDir: string) {
-    const r = await call<string[]>('copy_items', { sources, destDir });
-    touched(destDir + '/x');
-    return r;
+  async transfer(sources: string[], destDir: string, copy: boolean, jobId: string, onProgress: (progress: Progress) => void) {
+    const progress = isTauri ? new Channel<Progress>(onProgress) : onProgress;
+    const result = await call<TransferResult>(copy ? 'copy_items' : 'move_items', { sources, destDir, jobId, onProgress: progress });
+    emitFsChanged([destDir]);
+    if (!copy) touched(...result.completed.map(({ from }) => from));
+    return result;
   },
-  async move(sources: string[], destDir: string) {
-    const r = await call<string[]>('move_items', { sources, destDir });
-    touched(destDir + '/x', ...sources);
-    return r;
+  cancelJob: (jobId: string) => call<void>('cancel_job', { jobId }),
+  async restore(pairs: PathPair[]) {
+    const results = await call<ItemResult[]>('restore_items', { pairs });
+    touched(...results.flatMap(({ from, to }) => to ? [from, to] : [from]));
+    return results;
   },
   async createFolder(dir: string) {
     const p = await call<string>('create_folder', { dir });
     touched(p);
     return p;
   },
-  async rename(path: string, newName: string) {
-    const p = await call<string>('rename_item', { path, newName });
+  async rename(path: string, newName: string, preserveWhitespace = false) {
+    const p = await call<string>('rename_item', { path, newName, preserveWhitespace });
     touched(path);
     return p;
   },

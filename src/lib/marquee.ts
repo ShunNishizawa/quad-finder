@@ -14,3 +14,19 @@ export function marqueeSelect(base: string[], hits: string[], mode: MarqueeMode)
   if (mode === 'add') return [...new Set([...b, ...h])];
   return [...b].filter(p => !h.has(p)).concat([...h].filter(p => !b.has(p)));
 }
+
+export interface Point { x: number; y: number }
+
+export function cellsInRect(start: Point, end: Point, cellWidth: number, cellHeight: number, columns: number, count: number): number[] {
+  if (columns <= 0) return [];
+  const xs = rowsInBand(start.x, end.x, cellWidth, columns);
+  const ys = rowsInBand(start.y, end.y, cellHeight, Math.ceil(count / columns));
+  if (!xs || !ys) return [];
+  const hits: number[] = [];
+  for (let y = ys[0]; y <= ys[1]; y++) {
+    const from = y * columns + xs[0];
+    const to = Math.min(count - 1, y * columns + xs[1]);
+    for (let i = from; i <= to; i++) hits.push(i);
+  }
+  return hits;
+}

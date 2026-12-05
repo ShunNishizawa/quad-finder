@@ -3,15 +3,17 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { listen } from '@tauri-apps/api/event';
 import { api, isTauri } from './lib/api';
 import { useStore, activeTab, LAYOUT_COUNT, type Layout } from './lib/store';
-import type { SidebarData } from './lib/types';
+import type { OpenTarget, SidebarData } from './lib/types';
 import { navKeyAction, mouseButtonAction, type NavAction } from './lib/navInput';
 import { isTypingTarget } from './lib/dnd';
-import { nextPane, transfer } from './lib/actions';
+import { nextPane, transfer, undoLastOperation } from './lib/actions';
 import { Sidebar } from './components/Sidebar';
 import { Toolbar } from './components/Toolbar';
 import { PaneGrid } from './components/PaneGrid';
 import { PreviewPanel } from './components/PreviewPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { WorkspaceNameDialog } from './components/WorkspaceNameDialog';
+import { TransferProgress } from './components/TransferProgress';
 import { useApplyAppearance, wallpaperBackground } from './lib/appearance';
 import { fileSrc } from './lib/api';
 
@@ -22,6 +24,7 @@ export default function App() {
   const showPreview = useStore((s) => s.showPreview);
   const toast = useStore((s) => s.toast);
   const settingsOpen = useStore((s) => s.settingsOpen);
+  const workspaceDialog = useStore((s) => s.workspaceDialog);
   const appearance = useStore((s) => s.appearance);
   useApplyAppearance(appearance);
 
@@ -36,7 +39,7 @@ export default function App() {
     };
     const navigate = (action: NavAction) => {
       const s = useStore.getState();
-      if (!s.settingsOpen) s[action](targetPane());
+      if (!s.settingsOpen && !s.workspaceDialog) s[action](targetPane());
     };
     const move = (e: MouseEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; };
     const up = (e: MouseEvent) => {
@@ -53,27 +56,71 @@ export default function App() {
     };
   }, []);
 
-  // メニューバーの「設定…」(⌘,)
+  // macOS のメニューバーからのショートカット
   useEffect(() => {
     if (!isTauri) return;
-    const p = listen('open-settings', () => useStore.getState().setSettingsOpen(true));
-    return () => void p.then((f) => f());
+    const settings = listen('open-settings', () => {
+      const s = useStore.getState();
+      if (!s.workspaceDialog) s.setSettingsOpen(true);
+    });
+    const undo = listen('undo-shortcut', () => {
+      const s = useStore.getState();
+      if (isTypingTarget(document.activeElement)) document.execCommand('undo');
+      else if (!s.settingsOpen && !s.workspaceDialog) void undoLastOperation();
+    });
+    return () => {
+      void settings.then((unlisten) => unlisten());
+      void undo.then((unlisten) => unlisten());
+    };
   }, []);
 
-  // 起動時：ホームフォルダとサイドバー項目を取得
+  // ホームを設定し、イベントを購読してから起動時の要求を受け取る。
   useEffect(() => {
-    api.sidebar().then((d) => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let receivedDuringStartup: OpenTarget[] | null = [];
+    const initialize = async () => {
+      const d = await api.sidebar();
+      if (disposed) return;
       setSidebar(d);
       const s = useStore.getState();
       s.setHome(d.home);
       s.initFavorites(d.favorites);
-    });
+
+      if (isTauri) {
+        const stop = await listen<OpenTarget[]>('open-targets', ({ payload }) => {
+          if (disposed) return;
+          if (receivedDuringStartup) receivedDuringStartup.push(...payload);
+          else useStore.getState().openTargets(payload);
+        });
+        if (disposed) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+      }
+
+      const pending = await api.takePendingOpen().catch((error) => {
+        console.error('起動時に開く項目を取得できませんでした', error);
+        return [];
+      });
+      if (disposed) return;
+      const targets = [...pending, ...(receivedDuringStartup ?? [])];
+      receivedDuringStartup = null;
+      useStore.getState().openTargets(targets);
+    };
+    void initialize().catch((error) => console.error('アプリの初期化に失敗しました', error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // アプリ全体のショートカット
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = useStore.getState();
+      if (s.workspaceDialog) return;
       const p = s.activePane;
       const pane = s.panes[p];
       const meta = e.metaKey;
@@ -92,6 +139,7 @@ export default function App() {
       if (isTypingTarget(e.target)) return;
 
       const navigation = navKeyAction(e);
+      // ⌘Z はメニュー「取り消す」（undo-shortcut イベント）だけで処理する（二重に取り消さないため）
       if (navigation) {
         e.preventDefault();
         s[navigation](p);
@@ -108,10 +156,17 @@ export default function App() {
       } else if (e.key === 'Tab' && !meta && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         nextPane(e.shiftKey ? -1 : 1);
-      } else if (meta && e.altKey && /^Digit[1-5]$/.test(e.code)) {
+      } else if (e.ctrlKey && !meta && !e.altKey && !e.shiftKey && /^Digit[1-3]$/.test(e.code)) {
+        e.preventDefault();
+        s.setView(p, e.code === 'Digit1' ? 'icon' : e.code === 'Digit2' ? 'list' : 'column');
+      } else if (meta && e.ctrlKey && !e.altKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        e.preventDefault();
+        const ws = s.workspaces[Number(e.code.slice(5)) - 1];
+        if (ws) s.switchWorkspace(ws.id);
+      } else if (meta && e.altKey && !e.ctrlKey && /^Digit[1-5]$/.test(e.code)) {
         e.preventDefault();
         s.setLayout(LAYOUT_KEYS[Number(e.code.slice(5)) - 1]);
-      } else if (meta && !e.altKey && /^Digit[1-4]$/.test(e.code)) {
+      } else if (meta && !e.altKey && !e.ctrlKey && /^Digit[1-4]$/.test(e.code)) {
         e.preventDefault();
         const i = Number(e.code.slice(5)) - 1;
         if (i < LAYOUT_COUNT[s.layout]) s.focusPane(i);
@@ -162,14 +217,29 @@ export default function App() {
         <div className="content">
           <div className="panes">
             <PaneGrid />
+            <TransferProgress />
           </div>
           {showPreview && <PreviewPanel />}
         </div>
       </div>
       {settingsOpen && <SettingsPanel />}
-      {toast && <div className="toast">{toast}</div>}
+      {workspaceDialog && <WorkspaceNameDialog dialog={workspaceDialog} />}
+      {toast && <div className="toast" ref={measureToast}>{toast}</div>}
     </div>
   );
+}
+
+function measureToast(toast: HTMLDivElement | null) {
+  const app = toast?.parentElement;
+  if (!toast || !app) return;
+  const update = () => app.style.setProperty('--toast-height', `${toast.offsetHeight}px`);
+  const observer = new ResizeObserver(update);
+  update();
+  observer.observe(toast);
+  return () => {
+    observer.disconnect();
+    app.style.removeProperty('--toast-height');
+  };
 }
 
 /** 背景（単色・グラデーション・画像） */

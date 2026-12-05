@@ -1,6 +1,8 @@
-import { useStore, activeTab, type Layout } from '../lib/store';
+import { useStore, activeTab, type Layout, type TabView } from '../lib/store';
 import { displayName, searchPath } from '../lib/path';
 import { newFolder } from '../lib/actions';
+import { popupMenu } from '../lib/contextMenu';
+import { uniqueName } from '../lib/workspaces';
 import { Icon } from './Icons';
 
 const LAYOUTS: { id: Layout; label: string }[] = [
@@ -11,12 +13,52 @@ const LAYOUTS: { id: Layout; label: string }[] = [
   { id: '4', label: '4分割 (⌥⌘5)' },
 ];
 
+const VIEWS: { id: TabView; label: string }[] = [
+  { id: 'icon', label: 'アイコン (⌃1)' },
+  { id: 'list', label: 'リスト (⌃2)' },
+  { id: 'column', label: 'カラム (⌃3)' },
+];
+
+function showWorkspaceMenu() {
+  const s = useStore.getState();
+  const current = s.workspaces.find((ws) => ws.id === s.currentWorkspaceId);
+  if (!current) return;
+
+  const defaultName = () => uniqueName('ワークスペース', useStore.getState().workspaces.map((ws) => ws.name));
+  void popupMenu([
+    ...s.workspaces.map((ws, i) => ({
+      label: i < 9 ? `${ws.name}  ⌃⌘${i + 1}` : ws.name,
+      checked: ws.id === current.id,
+      action: () => s.switchWorkspace(ws.id),
+    })),
+    '-',
+    {
+      label: '新しいワークスペース…',
+      action: () => s.setWorkspaceDialog({ kind: 'new', initialName: defaultName() }),
+    },
+    {
+      label: '今の状態を新しいワークスペースとして保存…',
+      action: () => s.setWorkspaceDialog({ kind: 'save-as', initialName: defaultName() }),
+    },
+    {
+      label: `“${current.name}” の名前を変更…`,
+      action: () => s.setWorkspaceDialog({ kind: 'rename', initialName: current.name, workspaceId: current.id }),
+    },
+    {
+      label: `“${current.name}” を削除`,
+      enabled: s.workspaces.length > 1,
+      action: () => s.deleteWorkspace(current.id),
+    },
+  ]).catch((error) => s.showToast(`ワークスペースメニューを開けませんでした: ${String(error)}`));
+}
+
 export function Toolbar() {
   const layout = useStore((s) => s.layout);
   const pane = useStore((s) => s.activePane);
   const tab = useStore((s) => activeTab(s.panes[s.activePane]));
   const showHidden = useStore((s) => s.showHidden);
   const showPreview = useStore((s) => s.showPreview);
+  const workspaceName = useStore((s) => s.workspaces.find((ws) => ws.id === s.currentWorkspaceId)?.name);
   const filter = useStore((s) => s.filters[tab.id] ?? '');
   const s = useStore.getState();
 
@@ -32,6 +74,25 @@ export function Toolbar() {
       </div>
       <div className="tb-title" data-tauri-drag-region>{tab.path ? displayName(tab.path) : ''}</div>
       <div className="tb-spacer" data-tauri-drag-region />
+
+      <button
+        className="tb-btn tb-workspace"
+        title={workspaceName}
+        aria-label={`ワークスペース: ${workspaceName ?? ''}`}
+        aria-haspopup="menu"
+        onClick={showWorkspaceMenu}
+      >
+        <Icon name="apps" size={14} />
+        <span>{workspaceName}</span>
+      </button>
+
+      <div className="segmented" role="group" aria-label="ファイルの表示形式">
+        {VIEWS.map(({ id, label }) => (
+          <button key={id} className={tab.view === id ? 'on' : ''} title={label} aria-pressed={tab.view === id} onClick={() => s.setView(pane, id)}>
+            <Icon name={`view-${id}`} />
+          </button>
+        ))}
+      </div>
 
       <div className="segmented" role="group" aria-label="レイアウト">
         {LAYOUTS.map((l) => (

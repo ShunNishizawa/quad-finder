@@ -2,8 +2,10 @@ import type { Entry } from './types';
 
 /** Finderと同じく10進（1 KB = 1000 バイト） */
 export function formatSize(entry: Entry): string {
-  if (entry.isDir) return '--';
-  const b = entry.size;
+  return entry.isDir ? '--' : formatBytes(entry.size);
+}
+
+export function formatBytes(b: number): string {
   if (b < 1000) return `${b} バイト`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let v = b / 1000;
