@@ -66,6 +66,7 @@ interface State {
   collapsed: Record<string, boolean>;
   appearance: Appearance;
   devTools: DevTools;
+  showGitStatus: boolean;
   settingsOpen: boolean;
 
   // 以下は保存しない
@@ -85,6 +86,7 @@ interface State {
   setAppearance(patch: Partial<Appearance>): void;
   resetAppearance(): void;
   setDevTool(tool: DevTool, app: AppRef): void;
+  setShowGitStatus(show: boolean): void;
   setSettingsOpen(open: boolean): void;
   setWorkspaceDialog(dialog: WorkspaceDialog | null): void;
   saveWorkspaceAs(name: string): void;
@@ -199,6 +201,7 @@ export const useStore = create<State>()(
         collapsed: {},
         appearance: DEFAULT_APPEARANCE,
         devTools: DEFAULT_DEV_TOOLS,
+        showGitStatus: true,
         settingsOpen: false,
         workspaceDialog: null,
         selections: {},
@@ -217,6 +220,7 @@ export const useStore = create<State>()(
         setAppearance: (patch) => set((s) => ({ appearance: { ...s.appearance, ...patch } })),
         resetAppearance: () => set({ appearance: DEFAULT_APPEARANCE }),
         setDevTool: (tool, { name, path }) => set((s) => ({ devTools: { ...s.devTools, [tool]: { name, path } } })),
+        setShowGitStatus: (showGitStatus) => set({ showGitStatus }),
         setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
         setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
 
@@ -466,6 +470,7 @@ export const useStore = create<State>()(
         collapsed: s.collapsed,
         appearance: s.appearance,
         devTools: s.devTools,
+        showGitStatus: s.showGitStatus,
       }),
       // 古い保存データに新しい項目が無くても既定値で補う
       merge: (persisted, current) => {
@@ -492,6 +497,7 @@ export const useStore = create<State>()(
           workspaceDialog: current.workspaceDialog,
           appearance: { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) },
           devTools: { ...DEFAULT_DEV_TOOLS, ...p.devTools },
+          showGitStatus: p.showGitStatus ?? true,
           columnWidths: { ...DEFAULT_COLUMN_WIDTHS, ...p.columnWidths },
         };
       },

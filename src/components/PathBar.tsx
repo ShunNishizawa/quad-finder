@@ -2,18 +2,21 @@ import { Fragment } from 'react';
 import { useStore } from '../lib/store';
 import { displayName, isRealPath, parseTagPath, parseSearchPath } from '../lib/path';
 import { TAG_COLORS } from '../lib/types';
+import { formatGitBranch, type GitBranch } from '../lib/git';
 import { Icon } from './Icons';
 
 /** Finderの「パスバー」＋ステータス表示 */
-export function PathBar({ paneIndex, path, count, selectedCount }: {
+export function PathBar({ paneIndex, path, count, selectedCount, git }: {
   paneIndex: number;
   path: string;
   count: number;
   selectedCount: number;
+  git: GitBranch | null;
 }) {
   const navigate = useStore((s) => s.navigate);
   const tag = parseTagPath(path);
   const search = parseSearchPath(path);
+  const branch = git && formatGitBranch(git);
 
   const segments: { label: string; path: string }[] = [];
   if (isRealPath(path)) {
@@ -48,6 +51,7 @@ export function PathBar({ paneIndex, path, count, selectedCount }: {
         )}
       </div>
       <div className="status">{selectedCount > 0 ? `${count} 項目中 ${selectedCount} 項目を選択` : `${count} 項目`}</div>
+      {branch && <span className="pathbar-git" title={branch}>{branch}</span>}
     </div>
   );
 }

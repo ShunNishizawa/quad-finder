@@ -3,12 +3,13 @@
  * ブラウザで `npm run dev` したときはモックのファイルシステムで動くので、UIだけの確認もできる。
  */
 import { Channel, invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen, TauriEvent } from '@tauri-apps/api/event';
 import type { AppInfo, Entry, OpenTarget, SidebarData, Tag, TextPreview } from './types';
 import { mock, mockFileSrc } from './mock';
 import { dirname } from './path';
 import type { Progress } from './progress';
 import type { PathPair } from './undo';
+import type { GitDirStatus } from './git';
 
 export interface TransferResult {
   completed: PathPair[];
@@ -50,6 +51,24 @@ export function emitFsChanged(dirs: string[]) {
   fsListeners.forEach((l) => l(dirs));
 }
 
+const focusListeners = new Set<() => void>();
+let tauriFocusListenStarted = false;
+
+export function subscribeWindowFocus(cb: () => void): () => void {
+  window.addEventListener('focus', cb);
+  focusListeners.add(cb);
+  if (isTauri && !tauriFocusListenStarted) {
+    tauriFocusListenStarted = true;
+    void listen(TauriEvent.WINDOW_FOCUS, () => focusListeners.forEach((listener) => listener())).catch(() => {
+      tauriFocusListenStarted = false;
+    });
+  }
+  return () => {
+    focusListeners.delete(cb);
+    window.removeEventListener('focus', cb);
+  };
+}
+
 function touched(...paths: string[]) {
   const set = new Set<string>();
   for (const p of paths) {
@@ -63,6 +82,7 @@ function touched(...paths: string[]) {
 
 export const api = {
   listDir: (path: string, showHidden: boolean) => call<Entry[]>('list_dir', { path, showHidden }),
+  gitStatus: (dir: string) => call<GitDirStatus | null>('git_status', { dir }),
   fileInfo: (path: string) => call<Entry>('file_info', { path }),
   countChildren: (path: string) => call<number>('count_children', { path }),
   sidebar: () => call<SidebarData>('sidebar_locations'),

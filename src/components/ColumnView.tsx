@@ -3,7 +3,7 @@ import { useStore, type Tab } from '../lib/store';
 import { columnArrowTarget, columnPaths, type ColumnNavigation } from '../lib/columnView';
 import type { Entry } from '../lib/types';
 import { useSwipeNavigation } from '../lib/useFileListActions';
-import { FileList } from './FileList';
+import { FileList, type FileListStatus } from './FileList';
 import { PathBar } from './PathBar';
 
 interface Props {
@@ -19,7 +19,7 @@ export function ColumnView({ paneIndex, tab, active }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const onWheel = useSwipeNavigation(paneIndex);
   const [focus, setFocus] = useState<ColumnNavigation | null>(null);
-  const [status, setStatus] = useState<{ path: string; count: number; selectedCount: number } | null>(null);
+  const [status, setStatus] = useState<FileListStatus | null>(null);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -73,7 +73,7 @@ export function ColumnView({ paneIndex, tab, active }: Props) {
           />
         ))}
       </div>
-      <PathBar paneIndex={paneIndex} path={tab.path} count={currentStatus?.count ?? 0} selectedCount={currentStatus?.selectedCount ?? 0} />
+      <PathBar paneIndex={paneIndex} path={tab.path} count={currentStatus?.count ?? 0} selectedCount={currentStatus?.selectedCount ?? 0} git={currentStatus?.git ?? null} />
     </div>
   );
 }

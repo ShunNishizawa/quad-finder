@@ -191,6 +191,8 @@ export function SettingsPanel() {
 function DevelopmentSettings() {
   const selected = useStore((s) => s.devTools);
   const setDevTool = useStore((s) => s.setDevTool);
+  const showGitStatus = useStore((s) => s.showGitStatus);
+  const setShowGitStatus = useStore((s) => s.setShowGitStatus);
   const [installed, setInstalled] = useState<Awaited<ReturnType<typeof loadDevToolApps>> | null>(null);
   const [loadError, setLoadError] = useState(false);
 
@@ -229,6 +231,7 @@ function DevelopmentSettings() {
           </label>
         );
       })}
+      <Toggle label="Git の状態を表示" checked={showGitStatus} onChange={setShowGitStatus} />
     </Section>
   );
 }
