@@ -2,6 +2,7 @@ mod apps;
 mod search;
 mod mouse_nav;
 mod fsops;
+mod git;
 mod icons;
 mod open_external;
 mod pasteboard;
@@ -99,6 +100,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             allow_asset,
             search::search_files,
+            git::git_status,
             fsops::list_dir,
             fsops::file_info,
             fsops::count_children,

@@ -16,6 +16,26 @@ const localStorage = vi.hoisted(() => {
 
 beforeEach(()=>useStore.setState(useStore.getInitialState(),true));
 
+it('persists and restores the Git status switch', async () => {
+  useStore.getState().setShowGitStatus(false);
+  const key = useStore.persist.getOptions().name!;
+  const saved = localStorage.getItem(key)!;
+  expect(JSON.parse(saved).state.showGitStatus).toBe(false);
+
+  useStore.setState(useStore.getInitialState(), true);
+  localStorage.setItem(key, saved);
+  await useStore.persist.rehydrate();
+  expect(useStore.getState().showGitStatus).toBe(false);
+});
+
+it('defaults to showing Git status when old settings lack the switch', async () => {
+  useStore.getState().setShowGitStatus(false);
+  const key = useStore.persist.getOptions().name!;
+  localStorage.setItem(key, JSON.stringify({ version: 1, state: { showHidden: true } }));
+  await useStore.persist.rehydrate();
+  expect(useStore.getState().showGitStatus).toBe(true);
+});
+
 it('persists and rehydrates the selected development apps', async () => {
   const devTools = {
     terminal: { name: 'Terminal', path: '/System/Applications/Utilities/Terminal.app' },

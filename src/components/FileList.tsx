@@ -3,6 +3,8 @@ import type React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useStore, type Tab, type SortKey, type SortSpec } from '../lib/store';
 import { useDirectory } from '../lib/useDirectory';
+import { useGitStatus } from '../lib/useGitStatus';
+import { gitDecoration, type GitBranch } from '../lib/git';
 import type { Entry } from '../lib/types';
 import { TAG_COLORS } from '../lib/types';
 import { formatDate, formatSize, kindOf } from '../lib/format';
@@ -47,6 +49,13 @@ function sortEntries(list: Entry[], sort: SortSpec): Entry[] {
   });
 }
 
+export interface FileListStatus {
+  path: string;
+  count: number;
+  selectedCount: number;
+  git: GitBranch | null;
+}
+
 interface Props {
   paneIndex: number;
   tab: Tab;
@@ -54,7 +63,7 @@ interface Props {
   column?: ColumnActions;
   focusSelection?: ColumnNavigation['selection'];
   onFocusHandled?: () => void;
-  onStatusChange?: (status: { path: string; count: number; selectedCount: number }) => void;
+  onStatusChange?: (status: FileListStatus) => void;
 }
 
 export function FileList({ paneIndex, tab, active, column, focusSelection, onFocusHandled, onStatusChange }: Props) {
@@ -71,6 +80,7 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
   const filter = useStore((s) => childPath ? '' : s.filters[tab.id] ?? '');
   const columnWidths = useStore((s) => s.columnWidths);
   const { path: loadedPath, entries, loading, error } = useDirectory(path, inColumn || showHidden || !!externalSelection);
+  const gitStatus = useGitStatus(path);
   const search = parseSearchPath(path);
   const searchFolder = tab.history.slice(0, tab.index).reverse().find(isRealPath);
 
@@ -141,8 +151,8 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
 
   const selectedCount = selection.paths.length;
   useLayoutEffect(() => {
-    if (!childPath) onStatusChange?.({ path, count: rows.length, selectedCount });
-  }, [onStatusChange, childPath, path, rows.length, selectedCount]);
+    if (!childPath) onStatusChange?.({ path, count: rows.length, selectedCount, git: gitStatus });
+  }, [onStatusChange, childPath, path, rows.length, selectedCount, gitStatus]);
 
   // 見出しを縦スクロール領域の外に置き、行の座標の原点をそのままにする。
   useLayoutEffect(() => {
@@ -189,6 +199,11 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
     store().setColumnWidth(drag.key, drag.startWidth + e.clientX - drag.startX);
   };
 
+  const decorationFor = (row: Entry): Decoration => {
+    const entries = gitStatus?.entries;
+    return entries && Object.hasOwn(entries, row.name) ? gitDecoration(entries[row.name], row.isDir) : null;
+  };
+
   const autofitNameColumn = () => {
     const cell = scrollRef.current?.querySelector('.row .col-name');
     if (!cell) return;
@@ -198,12 +213,15 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
     context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
     const iconAndGap = NAME_ICON_SIZE + 6;
-    const tagGap = parseFloat(style.columnGap) + 2;
+    const gap = parseFloat(style.columnGap);
+    const tagGap = gap + 2;
+    const markerWidth = parseFloat(style.getPropertyValue('--git-marker-width'));
     const widths = rows.map((row) => {
       const tagCount = row.tags.filter((tag) => tag.color).length;
       // タグのドットは 8px 幅で、左に 3px ずつ重なる。
       const tagsWidth = row.tags.length ? tagGap + tagCount * (8 - 3) : 0;
-      return { textWidth: context.measureText(entryDisplayName(row)).width, extraWidth: padding + iconAndGap + tagsWidth };
+      const gitWidth = decorationFor(row)?.marker ? markerWidth + gap : 0;
+      return { textWidth: context.measureText(entryDisplayName(row)).width, extraWidth: padding + iconAndGap + tagsWidth + gitWidth };
     });
     store().setColumnWidth('name', fitNameWidth(widths));
   };
@@ -215,11 +233,12 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
     '--columns-width': `${COLUMNS.reduce((sum, { key }) => sum + columnWidths[key], 0)}px`,
   } as React.CSSProperties : undefined;
 
-  const classesFor = (row: Entry) => [
+  const classesFor = (row: Entry, decoration: Decoration) => [
     (childPath ? childPath === row.path : selected.has(row.path)) ? 'selected' : '',
     childPath === row.path ? 'column-path' : '',
     row.isHidden ? 'hidden-item' : '',
     dropTarget === row.path ? 'drop' : '',
+    decoration?.className ?? '',
   ].join(' ');
 
   const renderName = (row: Entry) => !childPath && renaming === row.path ? (
@@ -285,24 +304,27 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
           {marquee && <div className="marquee" style={marquee} />}
           {iconView ? <IconGrid columns={columns} count={rows.length} virtualRows={virt.getVirtualItems()} renderCell={(index) => {
             const row = rows[index];
+            const decoration = decorationFor(row);
             return (
-              <div key={row.path} className={`icon-cell ${classesFor(row)}`} {...entryProps(row, index)}>
-                <div className="icon-hit" draggable={renaming !== row.path} title={row.name}>
+              <div key={row.path} className={`icon-cell ${classesFor(row, decoration)}`} {...entryProps(row, index)}>
+                <div className="icon-hit" draggable={renaming !== row.path} title={entryTitle(row, decoration)}>
                   <FileIcon entry={row} size={64} />
                   {renderName(row)}
+                  <GitMarker decoration={decoration} />
                 </div>
               </div>
             );
           }} /> : virt.getVirtualItems().map((v) => {
             const row = rows[v.index];
+            const decoration = decorationFor(row);
             return (
               <div
                 key={row.path}
-                className={`row ${inColumn ? 'miller-row' : v.index % 2 ? 'odd' : ''} ${classesFor(row)}`}
+                className={`row ${inColumn ? 'miller-row' : v.index % 2 ? 'odd' : ''} ${classesFor(row, decoration)}`}
                 style={{ transform: `translateY(${v.start}px)`, height: ROW_H }}
                 {...entryProps(row, v.index)}
               >
-                <div className="cell col-name" title={row.name}>
+                <div className="cell col-name" title={entryTitle(row, decoration)}>
                   <span className="name-hit" draggable={!childPath && renaming !== row.path}>
                     <FileIcon entry={row} size={NAME_ICON_SIZE} />
                     {renderName(row)}
@@ -314,6 +336,7 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
                       ))}
                     </span>
                   )}
+                  <GitMarker decoration={decoration} />
                   {inColumn && row.isDir && <span className="column-chevron" aria-hidden="true">›</span>}
                 </div>
                 {listView && <>
@@ -327,8 +350,24 @@ export function FileList({ paneIndex, tab, active, column, focusSelection, onFoc
         </div>
       </div>
 
-      {!inColumn && <PathBar paneIndex={paneIndex} path={tab.path} count={rows.length} selectedCount={selectedCount} />}
+      {!inColumn && <PathBar paneIndex={paneIndex} path={tab.path} count={rows.length} selectedCount={selectedCount} git={gitStatus} />}
     </div>
+  );
+}
+
+type Decoration = ReturnType<typeof gitDecoration> | null;
+
+function entryTitle(row: Entry, decoration: Decoration) {
+  return decoration ? `${row.name}\n${decoration.label}` : row.name;
+}
+
+function GitMarker({ decoration }: { decoration: Decoration }) {
+  if (!decoration?.marker) return null;
+  const dot = decoration.marker === 'dot';
+  return (
+    <span className={`git-marker${dot ? ' git-marker-dot' : ''}`} role="img" aria-label={decoration.label}>
+      {!dot && decoration.marker}
+    </span>
   );
 }
 

@@ -4,6 +4,7 @@
 import type { Entry, SidebarData, Tag } from './types';
 import type { Progress } from './progress';
 import type { PathPair } from './undo';
+import type { GitDirStatus, GitState } from './git';
 import { basename, dirname, join } from './path';
 
 interface Node {
@@ -14,6 +15,7 @@ interface Node {
 }
 
 const HOME = '/Users/shun';
+const MOCK_REPO = `${HOME}/Documents/All-in-Share`;
 const now = Date.now();
 const day = 86400000;
 const nodes = new Map<string, Node>();
@@ -111,6 +113,14 @@ export async function mock(cmd: string, a: Record<string, unknown>): Promise<unk
     case 'write_file_urls': return;
     case 'read_file_urls': return [];
     case 'take_pending_open': return [];
+    case 'git_status': {
+      const dir = s('dir');
+      if (!nodes.get(dir)?.isDir || (dir !== MOCK_REPO && !dir.startsWith(`${MOCK_REPO}/`))) return delay(null);
+      const entries: Record<string, GitState> = {};
+      if (dir === MOCK_REPO) Object.assign(entries, { lib: 'modified', 'README.md': 'modified', 'pubspec.yaml': 'ignored' });
+      if (dir === `${MOCK_REPO}/lib`) entries['main.dart'] = 'modified';
+      return delay({ root: MOCK_REPO, branch: 'main', upstream: 'origin/main', ahead: 1, behind: 2, entries } satisfies GitDirStatus);
+    }
     case 'list_dir': {
       const dir = s('path');
       const out = [...nodes.keys()].filter((p) => p !== '/' && dirname(p) === dir).map(entry);
