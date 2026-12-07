@@ -1,3 +1,4 @@
+mod apps;
 mod search;
 mod mouse_nav;
 mod fsops;
@@ -103,6 +104,9 @@ pub fn run() {
             fsops::count_children,
             fsops::sidebar_locations,
             fsops::open_path,
+            apps::apps_for_path,
+            apps::installed_apps,
+            apps::open_with,
             open_external::take_pending_open,
             fsops::reveal_in_finder,
             fsops::repo_relative_paths,

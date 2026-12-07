@@ -15,6 +15,35 @@ const localStorage = vi.hoisted(() => {
 });
 
 beforeEach(()=>useStore.setState(useStore.getInitialState(),true));
+
+it('persists and rehydrates the selected development apps', async () => {
+  const devTools = {
+    terminal: { name: 'Terminal', path: '/System/Applications/Utilities/Terminal.app' },
+    editor: { name: 'Zed', path: '/Applications/Zed.app' },
+  };
+  useStore.setState({ devTools });
+  const key = useStore.persist.getOptions().name!;
+  const saved = localStorage.getItem(key)!;
+  expect(JSON.parse(saved).state.devTools).toEqual(devTools);
+
+  useStore.setState(useStore.getInitialState(), true);
+  localStorage.setItem(key, saved);
+  await useStore.persist.rehydrate();
+  expect(useStore.getState().devTools).toEqual(devTools);
+});
+
+it('fills missing development app preferences in older and partial settings', async () => {
+  const key = useStore.persist.getOptions().name!;
+  localStorage.setItem(key, JSON.stringify({ version: 1, state: { showHidden: true } }));
+  await useStore.persist.rehydrate();
+  expect(useStore.getState().devTools).toEqual({ terminal: null, editor: null });
+
+  const editor = { name: 'Zed', path: '/Applications/Zed.app' };
+  localStorage.setItem(key, JSON.stringify({ version: 1, state: { devTools: { editor } } }));
+  await useStore.persist.rehydrate();
+  expect(useStore.getState().devTools).toEqual({ terminal: null, editor });
+});
+
 it('navigate back forward',()=>{const s=useStore.getState(); s.navigate(0,'/a'); s.navigate(0,'/b'); s.back(0); expect(activeTab(useStore.getState().panes[0]).path).toBe('/a'); s.forward(0); expect(activeTab(useStore.getState().panes[0]).path).toBe('/b');});
 it('replaces only the current history entry',()=>{const s=useStore.getState();s.navigate(0,'/a');s.navigate(0,'/b');s.back(0);const before=activeTab(useStore.getState().panes[0]);s.replacePath(0,'search::q');const after=activeTab(useStore.getState().panes[0]);expect(after.path).toBe('search::q');expect(after.index).toBe(before.index);expect(after.history).toEqual(before.history.map((p,i)=>i===before.index?'search::q':p));});
 

@@ -112,7 +112,7 @@ export function Toolbar() {
         <button className={`tb-btn ${showPreview ? 'on' : ''}`} title="プレビュー (⇧⌘P)" onClick={s.togglePreview}>
           <Icon name="preview" />
         </button>
-        <button className="tb-btn" title="外観の設定 (⌘,)" onClick={() => s.setSettingsOpen(true)}>
+        <button className="tb-btn" title="設定 (⌘,)" onClick={() => s.setSettingsOpen(true)}>
           <Icon name="palette" />
         </button>
       </div>

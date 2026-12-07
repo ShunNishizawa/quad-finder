@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Entry, Loc, OpenTarget } from './types';
+import type { AppRef, Entry, Loc, OpenTarget } from './types';
+import type { DevTool, DevTools } from './devTools';
 import type { Progress } from './progress';
 import { popUndo, pushUndo, type UndoEntry } from './undo';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
@@ -64,6 +65,7 @@ interface State {
   favorites: Loc[] | null;
   collapsed: Record<string, boolean>;
   appearance: Appearance;
+  devTools: DevTools;
   settingsOpen: boolean;
 
   // 以下は保存しない
@@ -82,6 +84,7 @@ interface State {
   requestRename(path: string | null): void;
   setAppearance(patch: Partial<Appearance>): void;
   resetAppearance(): void;
+  setDevTool(tool: DevTool, app: AppRef): void;
   setSettingsOpen(open: boolean): void;
   setWorkspaceDialog(dialog: WorkspaceDialog | null): void;
   saveWorkspaceAs(name: string): void;
@@ -125,6 +128,7 @@ export function activeTab(p: Pane): Tab {
 }
 
 const DEFAULT_WORKSPACE_NAME = 'ワークスペース 1';
+const DEFAULT_DEV_TOOLS: DevTools = { terminal: null, editor: null };
 
 /** 現在のエントリには表示中の状態を使い、残りは保存済みの状態を使う。 */
 function snapshotCurrent(state: State): Workspace[] {
@@ -194,6 +198,7 @@ export const useStore = create<State>()(
         favorites: null,
         collapsed: {},
         appearance: DEFAULT_APPEARANCE,
+        devTools: DEFAULT_DEV_TOOLS,
         settingsOpen: false,
         workspaceDialog: null,
         selections: {},
@@ -211,6 +216,7 @@ export const useStore = create<State>()(
         requestRename: (renameRequest) => set({ renameRequest }),
         setAppearance: (patch) => set((s) => ({ appearance: { ...s.appearance, ...patch } })),
         resetAppearance: () => set({ appearance: DEFAULT_APPEARANCE }),
+        setDevTool: (tool, { name, path }) => set((s) => ({ devTools: { ...s.devTools, [tool]: { name, path } } })),
         setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
         setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
 
@@ -459,6 +465,7 @@ export const useStore = create<State>()(
         favorites: s.favorites,
         collapsed: s.collapsed,
         appearance: s.appearance,
+        devTools: s.devTools,
       }),
       // 古い保存データに新しい項目が無くても既定値で補う
       merge: (persisted, current) => {
@@ -484,6 +491,7 @@ export const useStore = create<State>()(
           workspaces,
           workspaceDialog: current.workspaceDialog,
           appearance: { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) },
+          devTools: { ...DEFAULT_DEV_TOOLS, ...p.devTools },
           columnWidths: { ...DEFAULT_COLUMN_WIDTHS, ...p.columnWidths },
         };
       },

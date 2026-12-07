@@ -6,8 +6,11 @@ import { dirname, isRealPath } from './path';
 import { DND_DIRS, DND_FILES, has, read, isCopy, isTypingTarget } from './dnd';
 import {
   transfer, trash, openEntry, rename, quickLook, quickLookSelection, reveal, toggleTag, copyToClipboard, copyPaths, copyRelativePaths, paste, readPasteSource, newFolder, FINDER_TAGS,
+  chooseAppAndOpen, openDevTool, openWith,
 } from './actions';
+import { api } from './api';
 import { popupMenu, type MenuSpec } from './contextMenu';
+import { devToolMenu, devToolShortcut, openWithMenu } from './devTools';
 import { createSwipeTracker } from './navInput';
 import { marqueeSelect, type MarqueeMode, type Point } from './marquee';
 import { gridArrowIndex, type GridArrow } from './iconGrid';
@@ -202,7 +205,7 @@ export function useFileListActions({ paneIndex, tab, active, rows, scrollRef, sc
       .map((i) => ({ label: `${paneLabel(s.layout, i)}ペイン`, action: () => s.newTab(i, path) }));
   };
 
-  const onRowContext = (e: React.MouseEvent, row: Entry) => {
+  const onRowContext = async (e: React.MouseEvent, row: Entry) => {
     e.preventDefault();
     e.stopPropagation();
     let paths = selection.paths;
@@ -212,8 +215,14 @@ export function useFileListActions({ paneIndex, tab, active, rows, scrollRef, sc
     }
     const n = paths.length;
     const others = otherPanes(row.path);
+    const apps = await api.appsForPath(paths[0]).catch(() => []);
     void popupMenu([
       { label: '開く', action: () => openEntry(paneIndex, row) },
+      {
+        label: 'このアプリケーションで開く',
+        submenu: openWithMenu(apps, (app) => void openWith(paths, app.path), () => void chooseAppAndOpen(paths)),
+      },
+      ...devToolMenu(store().devTools.editor, true, (tool) => void openDevTool(tool, paths, path, rows)),
       ...(isTagView ? [{ label: 'このファイルのあるフォルダを開く', action: () => {
         store().navigate(paneIndex, dirname(row.path));
         store().setSelection(activeTab(store().panes[paneIndex]).id, [row.path], row.path);
@@ -269,6 +278,7 @@ export function useFileListActions({ paneIndex, tab, active, rows, scrollRef, sc
       '-',
       { label: '新規タブ', action: () => s.newTab(paneIndex, tab.path) },
       { label: 'Finderで表示', enabled: !isTagView, action: () => void reveal(tab.path) },
+      ...devToolMenu(s.devTools.editor, !isTagView, (tool) => void openDevTool(tool, [], path)),
       { label: '隠しファイルを表示', checked: s.showHidden, action: () => s.toggleHidden() },
     ]);
   };
@@ -279,10 +289,26 @@ export function useFileListActions({ paneIndex, tab, active, rows, scrollRef, sc
 
   useEffect(() => {
     if (!active || ancestor) return;
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.classList.contains('list-scroll')) {
+      scrollRef.current?.focus({ preventScroll: true });
+    }
+  }, [active, ancestor, path, scrollRef]);
+
+  useEffect(() => {
+    if (!active || ancestor) return;
 
     const onKey = (e: KeyboardEvent) => {
       const s = store();
       if (isTypingTarget(e.target) || renaming || s.settingsOpen || s.workspaceDialog) return;
+      const tool = devToolShortcut(e);
+      if (tool) {
+        if (scrollRef.current?.contains(document.activeElement) && (selection.paths.length || !isTagView)) {
+          e.preventDefault();
+          if (!e.repeat) void openDevTool(tool, selection.paths, path, rows);
+        }
+        return;
+      }
       const last = selection.paths[selection.paths.length - 1];
       const lastIdx = indexOf(last);
       const meta = e.metaKey;
@@ -373,11 +399,15 @@ export function useFileListActions({ paneIndex, tab, active, rows, scrollRef, sc
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, ancestor, rows, selection, renaming, tab.id, tab.path, paneIndex, column, iconColumns]);
+  }, [active, ancestor, rows, selection, renaming, tab.id, tab.path, paneIndex, column, iconColumns, path, scrollRef]);
 
   const backgroundProps = {
+    tabIndex: ancestor ? undefined : -1,
     'data-drop-dir': isTagView ? undefined : path,
-    onMouseDown: ancestor ? undefined : startMarquee,
+    onMouseDown: ancestor ? undefined : (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!isTypingTarget(e.target)) e.currentTarget.focus({ preventScroll: true });
+      startMarquee(e);
+    },
     onClickCapture: (e: React.MouseEvent) => {
       if (suppressClick.current) {
         suppressClick.current = false;
