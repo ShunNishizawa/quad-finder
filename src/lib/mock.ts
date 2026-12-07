@@ -93,6 +93,9 @@ function transferTree(from: string, to: string, move: boolean) {
 export async function mock(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   const s = (k: string) => a[k] as string;
   switch (cmd) {
+    case 'apps_for_path':
+    case 'installed_apps': return [];
+    case 'open_with': return false;
     case 'repo_relative_paths':
       return (a.paths as string[]).map((path) =>
         path === HOME || path.startsWith(`${HOME}/`) ? `~${path.slice(HOME.length)}` : path,

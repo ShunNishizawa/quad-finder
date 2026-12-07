@@ -1,11 +1,13 @@
 /** UIの複数箇所から使うファイル操作（エラーはトーストで表示） */
 import { api, isTauri, type ItemResult } from './api';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { errorMessage, useStore, useJobStore, activeTab, LAYOUT_COUNT, type Tab } from './store';
 import type { Entry, Tag } from './types';
 import { FINDER_TAGS } from './types';
 import { basename, isRealPath } from './path';
 import { inverseOf, undoMessage, type UndoEntry } from './undo';
+import { DEV_TOOL_LABELS, EDITOR_BUNDLE_IDS, OTHER_TERMINAL_BUNDLE_IDS, TERMINAL_BUNDLE_ID, terminalDirectories, type DevTool } from './devTools';
 
 const toast = (m: string) => useStore.getState().showToast(m);
 
@@ -19,6 +21,59 @@ async function guard<T>(fn: () => Promise<T>): Promise<T | undefined> {
 }
 
 const recordUndo = (entry: UndoEntry) => useStore.getState().recordUndo(entry);
+
+export async function openWith(paths: string[], app: string) {
+  await guard(async () => {
+    if (!await api.openWith(paths, app)) toast('アプリケーションが見つかりません');
+  });
+}
+
+export async function chooseAppAndOpen(paths: string[]) {
+  await guard(async () => {
+    const app = await openDialog({
+      multiple: false,
+      directory: false,
+      defaultPath: '/Applications',
+      filters: [{ name: 'アプリケーション', extensions: ['app'] }],
+    });
+    if (typeof app === 'string') await openWith(paths, app);
+  });
+}
+
+export async function loadDevToolApps() {
+  const [systemTerminal, otherTerminals, editors] = await Promise.all([
+    api.installedApps([TERMINAL_BUNDLE_ID]),
+    api.installedApps(OTHER_TERMINAL_BUNDLE_IDS),
+    api.installedApps(EDITOR_BUNDLE_IDS),
+  ]);
+  const s = useStore.getState();
+  if (!s.devTools.terminal && systemTerminal[0]) s.setDevTool('terminal', systemTerminal[0]);
+  if (!s.devTools.editor && editors[0]) s.setDevTool('editor', editors[0]);
+  return { terminal: [...systemTerminal, ...otherTerminals], editor: editors };
+}
+
+export async function openDevTool(tool: DevTool, paths: string[], currentDir: string, entries: Entry[] = []) {
+  if (!paths.length && !isRealPath(currentDir)) return;
+  const s = useStore.getState();
+  const app = s.devTools[tool];
+  const chooseInSettings = () => {
+    s.showToast(`設定で${DEV_TOOL_LABELS[tool]}を選んでください`);
+    s.setSettingsOpen(true);
+  };
+  if (!app) {
+    chooseInSettings();
+    return;
+  }
+  await guard(async () => {
+    let targets = paths.length ? paths : [currentDir];
+    if (tool === 'terminal' && paths.length) {
+      const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+      const selectedEntries = await Promise.all(paths.map((path) => byPath.get(path) ?? api.fileInfo(path)));
+      targets = terminalDirectories(selectedEntries);
+    }
+    if (!await api.openWith(targets, app.path)) chooseInSettings();
+  });
+}
 
 export async function transfer(paths: string[], destDir: string, copy: boolean) {
   if (!isRealPath(destDir) || paths.length === 0) return;

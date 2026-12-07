@@ -1,8 +1,10 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { loadDevToolApps } from '../lib/actions';
 import { useStore } from '../lib/store';
 import { api, fileSrc, isTauri } from '../lib/api';
 import { ACCENTS, GRADIENTS, wallpaperBackground, type Appearance, type ThemeMode } from '../lib/appearance';
+import { DEV_TOOL_LABELS } from '../lib/devTools';
 import { Icon } from './Icons';
 
 const THEMES: { id: ThemeMode; label: string }[] = [
@@ -56,15 +58,17 @@ export function SettingsPanel() {
 
   return (
     <div className="settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setSettingsOpen(false)}>
-      <div className="settings" role="dialog" aria-label="外観の設定">
+      <div className="settings" role="dialog" aria-label="設定">
         <header className="settings-head">
-          <h2>外観</h2>
+          <h2>設定</h2>
           <button className="settings-close" onClick={() => setSettingsOpen(false)} title="閉じる (esc)">
             <Icon name="close" size={12} />
           </button>
         </header>
 
         <div className="settings-scroll">
+          <DevelopmentSettings />
+
           <Section title="モード">
             <div className="theme-cards">
               {THEMES.map((t) => (
@@ -176,11 +180,56 @@ export function SettingsPanel() {
         </div>
 
         <footer className="settings-foot">
-          <button onClick={resetAppearance}>初期設定に戻す</button>
+          <button onClick={resetAppearance}>外観を初期設定に戻す</button>
           <button className="primary" onClick={() => setSettingsOpen(false)}>完了</button>
         </footer>
       </div>
     </div>
+  );
+}
+
+function DevelopmentSettings() {
+  const selected = useStore((s) => s.devTools);
+  const setDevTool = useStore((s) => s.setDevTool);
+  const [installed, setInstalled] = useState<Awaited<ReturnType<typeof loadDevToolApps>> | null>(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    void loadDevToolApps().then((apps) => {
+      if (!disposed) setInstalled(apps);
+    }).catch(() => {
+      if (!disposed) setLoadError(true);
+    });
+    return () => { disposed = true; };
+  }, []);
+
+  return (
+    <Section title="開発">
+      {(['terminal', 'editor'] as const).map((tool) => {
+        const apps = installed?.[tool] ?? [];
+        const current = selected[tool];
+        const available = apps.find((app) => app.path === current?.path);
+        let placeholder = '読み込み中…';
+        if (loadError) placeholder = 'アプリを取得できませんでした';
+        else if (installed) {
+          if (current && !available) placeholder = `${current.name}（見つかりません）`;
+          else placeholder = apps.length ? '選択してください' : 'インストール済みのアプリがありません';
+        }
+        return (
+          <label className="setting-row dev-tool-row" key={tool}>
+            <span>{DEV_TOOL_LABELS[tool]}</span>
+            <select value={available?.path ?? ''} disabled={!apps.length} onChange={(e) => {
+              const app = apps.find((candidate) => candidate.path === e.target.value);
+              if (app) setDevTool(tool, app);
+            }}>
+              <option value="" disabled>{placeholder}</option>
+              {apps.map((app) => <option key={app.path} value={app.path}>{app.name}</option>)}
+            </select>
+          </label>
+        );
+      })}
+    </Section>
   );
 }
 

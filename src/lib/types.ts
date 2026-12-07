@@ -24,6 +24,15 @@ export interface Loc {
   icon: string;
 }
 
+export interface AppRef {
+  name: string;
+  path: string;
+}
+
+export interface AppInfo extends AppRef {
+  is_default: boolean;
+}
+
 export interface SidebarData {
   home: string;
   userName: string;

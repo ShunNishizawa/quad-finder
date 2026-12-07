@@ -4,7 +4,7 @@
  */
 import { Channel, invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Entry, OpenTarget, SidebarData, Tag, TextPreview } from './types';
+import type { AppInfo, Entry, OpenTarget, SidebarData, Tag, TextPreview } from './types';
 import { mock, mockFileSrc } from './mock';
 import { dirname } from './path';
 import type { Progress } from './progress';
@@ -69,6 +69,9 @@ export const api = {
   takePendingOpen: () => call<OpenTarget[]>('take_pending_open'),
 
   openPath: (path: string) => call<void>('open_path', { path }),
+  appsForPath: (path: string) => call<AppInfo[]>('apps_for_path', { path }),
+  installedApps: (bundleIds: string[]) => call<AppInfo[]>('installed_apps', { bundleIds }),
+  openWith: (paths: string[], app: string) => call<boolean>('open_with', { paths, app }),
   reveal: (path: string) => call<void>('reveal_in_finder', { path }),
   repoRelativePaths: (paths: string[]) => call<string[]>('repo_relative_paths', { paths }),
   copyText: (text: string) => call<void>('copy_text', { text }),

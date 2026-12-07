@@ -6,7 +6,8 @@ import { useStore, activeTab, LAYOUT_COUNT, type Layout } from './lib/store';
 import type { OpenTarget, SidebarData } from './lib/types';
 import { navKeyAction, mouseButtonAction, type NavAction } from './lib/navInput';
 import { isTypingTarget } from './lib/dnd';
-import { nextPane, transfer, undoLastOperation } from './lib/actions';
+import { loadDevToolApps, nextPane, transfer, undoLastOperation } from './lib/actions';
+import { devToolShortcut } from './lib/devTools';
 import { Sidebar } from './components/Sidebar';
 import { Toolbar } from './components/Toolbar';
 import { PaneGrid } from './components/PaneGrid';
@@ -76,6 +77,7 @@ export default function App() {
 
   // ホームを設定し、イベントを購読してから起動時の要求を受け取る。
   useEffect(() => {
+    void loadDevToolApps().catch((error) => console.error('開発用のアプリを取得できませんでした', error));
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let receivedDuringStartup: OpenTarget[] | null = [];
@@ -137,6 +139,7 @@ export default function App() {
         return;
       }
       if (isTypingTarget(e.target)) return;
+      if (devToolShortcut(e)) return;
 
       const navigation = navKeyAction(e);
       // ⌘Z はメニュー「取り消す」（undo-shortcut イベント）だけで処理する（二重に取り消さないため）

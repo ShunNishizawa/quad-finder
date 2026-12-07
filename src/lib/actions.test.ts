@@ -1,5 +1,18 @@
-import { expect, it } from 'vitest';
-import { choosePasteSource, pathsToText, quickLookSelection } from './actions';
+import { expect, it, vi } from 'vitest';
+import { choosePasteSource, openDevTool, pathsToText, quickLookSelection } from './actions';
+import { useStore } from './store';
+
+it.each([['terminal', 'ターミナル'], ['editor', 'エディタ']] as const)('opens settings when %s has no app selected', async (tool, label) => {
+  const showToast = vi.fn();
+  useStore.setState({ devTools: { terminal: null, editor: null }, settingsOpen: false, showToast });
+  try {
+    await openDevTool(tool, [], '/work');
+    expect(showToast).toHaveBeenCalledWith(`設定で${label}を選んでください`);
+    expect(useStore.getState().settingsOpen).toBe(true);
+  } finally {
+    useStore.setState(useStore.getInitialState(), true);
+  }
+});
 
 it('starts Quick Look at the last focused selection and keeps all selected paths', () => {
   expect(quickLookSelection(['/b', '/a', '/c'])).toEqual({ paths: ['/b', '/a', '/c'], index: 2 });
